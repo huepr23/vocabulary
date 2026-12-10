@@ -1640,8 +1640,6 @@ body.ui-collapsed .inspector-card { max-height: calc(100dvh - 60px) !important; 
   background: var(--surface);
   color: var(--fg);
   font: 700 15px var(--body);
-  text-decoration: none;
-  box-sizing: border-box;
   cursor: pointer;
   box-shadow: var(--shadow-sm);
   transition: transform .15s ease, border-color .15s ease, background .15s ease, box-shadow .15s ease;
@@ -2481,13 +2479,13 @@ body:not(.is-admin) #ytKeyDetails {
       </button>
 
       <div class="auth-iab-box" id="openInBrowserBox" hidden>
-        <a class="auth-iab-btn" id="openInSafariBtn" href="#" target="_blank" rel="noopener">
+        <button type="button" class="auth-iab-btn" id="openInSafariBtn">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="10"/>
             <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>
           </svg>
           <span id="openInSafariLabel">Mở bằng Safari</span>
-        </a>
+        </button>
       </div>
 
       <a class="auth-guide-btn" id="authGuideVideoBtn" href="https://youtu.be/WhpPbly2NU8?si=RGQXc04HruXokiUw" target="_blank" rel="noopener noreferrer">
@@ -9195,54 +9193,62 @@ If pronunciation is accurate (>=90%), return [] for issues.`;
         document.body.removeChild(ta);
       } catch (e) {}
     };
+    const showIabGuide = (msg) => {
+      if (statusEl) {
+        statusEl.textContent = msg;
+        statusEl.className = 'cmsg ok';
+      }
+    };
     if(openSafariLbl) openSafariLbl.textContent = isAndroid ? 'Mở bằng Chrome' : 'Mở bằng Safari';
     if(openSafariBtn){
-      const currentHref = window.location.href;
-      if(isIOS){
-        const safariUrl = 'x-safari-' + currentHref.replace(/^http:\/\//i, 'https://');
-        openSafariBtn.setAttribute('href', safariUrl);
-        openSafariBtn.setAttribute('target', '_blank');
-      } else if(isAndroid){
-        const noProto = currentHref.replace(/^https?:\/\//i, '');
-        const scheme = /^http:\/\//i.test(currentHref) ? 'http' : 'https';
-        openSafariBtn.setAttribute('href', `intent://${noProto}#Intent;scheme=${scheme};package=com.android.chrome;end`);
-        openSafariBtn.removeAttribute('target');
-      } else {
-        openSafariBtn.setAttribute('href', currentHref);
-        openSafariBtn.setAttribute('target', '_blank');
-      }
-
       openSafariBtn.onclick = () => {
         const href = window.location.href;
+        if(isIOS && isMetaIab){
+          // Meta iOS WKWebView (Messenger/Facebook/Instagram) shows a blank white page on x-safari-https://
+          copyLinkSilent(href);
+          showIabGuide('Đã sao chép link! Hãy bấm ••• (góc trên phải) → "Mở trong trình duyệt ngoài", hoặc dán link vào Safari.');
+          try {
+            if (typeof navigator.share === 'function') {
+              navigator.share({ title: 'VocabStories', url: href }).catch(() => {});
+            }
+          } catch (e) {}
+          return;
+        }
+
         let leftPage = false;
         const markLeft = () => { leftPage = true; };
         const onVis = () => { if (document.hidden) markLeft(); };
         document.addEventListener('visibilitychange', onVis);
         window.addEventListener('pagehide', markLeft, { once: true });
-
         const cleanupWatch = () => {
           document.removeEventListener('visibilitychange', onVis);
           window.removeEventListener('pagehide', markLeft);
         };
 
-        if(isIOS || isAndroid){
+        if(isIOS){
+          const safariUrl = href.replace(/^https:\/\//i, 'x-safari-https://').replace(/^http:\/\//i, 'x-safari-http://');
+          window.location.href = safariUrl;
           setTimeout(() => {
             cleanupWatch();
             if (!leftPage && !document.hidden) {
               copyLinkSilent(href);
-              const msg = isAndroid
-                ? 'Ứng dụng đang chặn mở Chrome tự động. Bạn hãy bấm ⋮ ở góc trên phải → chọn "Mở trong Chrome", hoặc dán link đã sao chép vào Chrome.'
-                : (isMetaIab
-                  ? 'Messenger đang chặn mở Safari tự động. Bạn hãy bấm ••• ở góc trên phải (hoặc nút Chia sẻ góc dưới phải) → chọn "Mở trong trình duyệt ngoài" / "Mở bằng Safari", hoặc dán link đã sao chép vào Safari.'
-                  : 'Ứng dụng đang chặn mở Safari tự động. Bạn hãy bấm ••• ở góc màn hình → chọn "Mở bằng Safari", hoặc dán link đã sao chép vào Safari.');
-              if (statusEl) {
-                statusEl.textContent = msg;
-                statusEl.className = 'cmsg ok';
-              }
+              showIabGuide('Đã sao chép link! Hãy bấm ••• hoặc biểu tượng Chia sẻ ở góc màn hình → "Mở bằng Safari".');
             }
-          }, 850);
+          }, 750);
+        } else if(isAndroid){
+          const noProto = href.replace(/^https?:\/\//i, '');
+          const scheme = /^http:\/\//i.test(href) ? 'http' : 'https';
+          window.location.href = `intent://${noProto}#Intent;scheme=${scheme};package=com.android.chrome;end`;
+          setTimeout(() => {
+            cleanupWatch();
+            if (!leftPage && !document.hidden) {
+              copyLinkSilent(href);
+              showIabGuide('Đã sao chép link! Hãy bấm ⋮ ở góc trên phải → "Mở trong Chrome", hoặc dán link vào Chrome.');
+            }
+          }, 750);
         } else {
           cleanupWatch();
+          window.open(href, '_blank', 'noopener');
         }
       };
     }
@@ -12801,14 +12807,91 @@ start(mode);
     }
   }
 
+  function guideWithNoReferrer(fn) {
+    const head = document.head || document.getElementsByTagName('head')[0];
+    const existing = head ? head.querySelector('meta[name="referrer"]') : null;
+    const prevContent = existing ? existing.getAttribute('content') : null;
+    let tempMeta = null;
+    try {
+      if (existing) {
+        existing.setAttribute('content', 'no-referrer');
+      } else if (head) {
+        tempMeta = document.createElement('meta');
+        tempMeta.name = 'referrer';
+        tempMeta.content = 'no-referrer';
+        head.appendChild(tempMeta);
+      }
+      fn();
+    } finally {
+      setTimeout(() => {
+        try {
+          if (existing) {
+            if (prevContent !== null) existing.setAttribute('content', prevContent);
+            else existing.removeAttribute('content');
+          } else if (tempMeta && tempMeta.parentNode) {
+            tempMeta.parentNode.removeChild(tempMeta);
+          }
+        } catch (e) {}
+      }, 180);
+    }
+  }
+
   function guideSpeakViaVietnameseAudio(clean, myGen) {
-    const chunks = guideSplitViChunks(clean, 170);
+    const chunks = guideSplitViChunks(clean, 160);
     if (!chunks.length) {
       isGuideSpeaking = false;
       guideUpdateTtsBtn();
       return;
     }
+    const buildUrls = (q) => [
+      'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=vi&q=' + encodeURIComponent(q),
+      'https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=vi&q=' + encodeURIComponent(q)
+    ];
+
+    // Reuse a single Audio instance created inside the user gesture so consecutive chunks play on Chrome & iOS Safari
+    const audio = new Audio();
+    audio.preload = 'auto';
+    guideAudioEl = audio;
+
     let ci = 0;
+    const playChunk = (chunkText, urlIdx) => {
+      if (myGen !== guideSpeakGen || !isGuideSpeaking) return;
+      const urls = buildUrls(chunkText);
+      if (urlIdx >= urls.length) {
+        // Only fall back to speechSynthesis if a real Vietnamese voice exists (never speak broken English)
+        const viVoice = guidePickVietnameseVoice() || guideCachedViVoice;
+        guideAudioEl = null;
+        if (viVoice) {
+          guideSpeakViaSynth(clean, viVoice, myGen);
+        } else {
+          isGuideSpeaking = false;
+          guideUpdateTtsBtn();
+        }
+        return;
+      }
+
+      audio.onended = () => {
+        if (myGen !== guideSpeakGen || !isGuideSpeaking) return;
+        playNext();
+      };
+      audio.onerror = () => {
+        if (myGen !== guideSpeakGen || !isGuideSpeaking) return;
+        playChunk(chunkText, urlIdx + 1);
+      };
+
+      guideWithNoReferrer(() => {
+        audio.src = urls[urlIdx];
+        audio.load();
+        const p = audio.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => {
+            if (myGen !== guideSpeakGen || !isGuideSpeaking) return;
+            playChunk(chunkText, urlIdx + 1);
+          });
+        }
+      });
+    };
+
     const playNext = () => {
       if (myGen !== guideSpeakGen || !isGuideSpeaking) return;
       if (ci >= chunks.length) {
@@ -12817,25 +12900,7 @@ start(mode);
         guideUpdateTtsBtn();
         return;
       }
-      const chunk = chunks[ci++];
-      const url = 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=vi&q=' + encodeURIComponent(chunk);
-      const audio = new Audio(url);
-      guideAudioEl = audio;
-      audio.onended = () => {
-        if (myGen !== guideSpeakGen) return;
-        playNext();
-      };
-      audio.onerror = () => {
-        if (myGen !== guideSpeakGen) return;
-        guideAudioEl = null;
-        // Fallback to native speechSynthesis only if online Vietnamese audio is blocked/offline
-        guideSpeakViaSynth(clean, guidePickVietnameseVoice(), myGen);
-      };
-      audio.play().catch(() => {
-        if (myGen !== guideSpeakGen) return;
-        guideAudioEl = null;
-        guideSpeakViaSynth(clean, guidePickVietnameseVoice(), myGen);
-      });
+      playChunk(chunks[ci++], 0);
     };
     playNext();
   }
