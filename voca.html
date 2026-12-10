@@ -9173,18 +9173,83 @@ If pronunciation is accurate (>=90%), return [] for issues.`;
   const isInAppBrowser = /Zalo|FBAN|FBAV|FB_IAB|Instagram|Line\/|Messenger|MicroMessenger/i.test(ua);
 
   if(isInAppBrowser && iabBox){
+    const isMetaIab = /FBAN|FBAV|FB_IAB|Messenger|Instagram/i.test(ua);
+    const copyLinkSilent = (url) => {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).catch(() => {});
+          return;
+        }
+      } catch (e) {}
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = url;
+        ta.setAttribute('readonly', '');
+        ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, url.length);
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch (e) {}
+    };
     if(openSafariLbl) openSafariLbl.textContent = isAndroid ? 'Mở bằng Chrome' : 'Mở bằng Safari';
     if(openSafariBtn){
       openSafariBtn.onclick = () => {
         const href = window.location.href;
+        let leftPage = false;
+        const markLeft = () => { leftPage = true; };
+        const onVis = () => { if (document.hidden) markLeft(); };
+        document.addEventListener('visibilitychange', onVis);
+        window.addEventListener('pagehide', markLeft, { once: true });
+
+        const cleanupWatch = () => {
+          document.removeEventListener('visibilitychange', onVis);
+          window.removeEventListener('pagehide', markLeft);
+        };
+
         if(isIOS){
           const safariUrl = href.replace(/^https:\/\//i, 'x-safari-https://').replace(/^http:\/\//i, 'x-safari-http://');
-          window.location.href = safariUrl;
+          try {
+            const a = document.createElement('a');
+            a.href = safariUrl;
+            a.rel = 'noopener';
+            a.style.display = 'none';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+          } catch (e) {
+            window.location.href = safariUrl;
+          }
+          setTimeout(() => {
+            cleanupWatch();
+            if (!leftPage && !document.hidden) {
+              copyLinkSilent(href);
+              const msg = isMetaIab
+                ? 'Messenger chặn mở Safari tự động. Bạn hãy bấm ••• ở góc trên phải (hoặc nút Chia sẻ góc dưới phải) → chọn "Mở trong trình duyệt ngoài" / "Mở bằng Safari", hoặc dán link đã sao chép vào Safari.'
+                : 'Ứng dụng đang chặn mở Safari tự động. Bạn hãy bấm ••• ở góc màn hình → chọn "Mở bằng Safari", hoặc dán link đã sao chép vào Safari.';
+              if (statusEl) {
+                statusEl.textContent = msg;
+                statusEl.className = 'cmsg ok';
+              }
+            }
+          }, 750);
         } else if(isAndroid){
           const noProto = href.replace(/^https?:\/\//i, '');
           const scheme = /^http:\/\//i.test(href) ? 'http' : 'https';
           window.location.href = `intent://${noProto}#Intent;scheme=${scheme};package=com.android.chrome;end`;
+          setTimeout(() => {
+            cleanupWatch();
+            if (!leftPage && !document.hidden) {
+              copyLinkSilent(href);
+              if (statusEl) {
+                statusEl.textContent = 'Ứng dụng đang chặn mở Chrome tự động. Bạn hãy bấm ⋮ ở góc trên phải → chọn "Mở trong Chrome", hoặc dán link đã sao chép vào Chrome.';
+                statusEl.className = 'cmsg ok';
+              }
+            }
+          }, 750);
         } else {
+          cleanupWatch();
           window.open(href, '_blank', 'noopener');
         }
       };
