@@ -3415,6 +3415,9 @@ function Cards(p){
           }else if(failN>0){
             m2.className='cmsg bad';
             m2.textContent=(res&&res.lastError)||`Could not generate illustrations for ${scopeLabel}. Tap Retry to try again.`;
+          }else if(res&&res.upToDate){
+            m2.className='cmsg ok';
+            m2.textContent=`Every word in ${scopeLabel} already has a picture. Use “Generate image” on a card to choose a different one.`;
           }else{
             m2.className='cmsg ok';
             m2.textContent=`No words found in ${scopeLabel}.`;
@@ -5092,6 +5095,7 @@ function Library(){
   let syncTimer = null, syncBusy = false, syncAgain = false, lastSent = '', lastSentTs = 0;
   let lastSentPid = '', lastSentFields = null, lastSentTicks = null;
   let rtSource = null, rtProfileId = null, isApplyingRemote = false, fetchInFlight = false;
+  let rtPendingTs = 0, rtTimer = null; // coalesced remote-change fetches (saves Firebase downloads)
   const DELTA_FIELDS = [
     'profileId', 'profileName', 'cards', 'families', 'mastered', 'missed', 'removed',
     'syns', 'synw', 'ticks', 'userDocs', 'readHls', 'customSvgs', 'customMeanings',
@@ -5106,6 +5110,7 @@ function Library(){
 
   const detachRealtime = () => {
     if(rtSource){ try{ rtSource.close(); }catch(e){} rtSource = null; }
+    clearTimeout(rtTimer); rtTimer = null; rtPendingTs = 0;
     rtProfileId = null;
   };
   window.__detachRealtime = detachRealtime;
@@ -5152,6 +5157,25 @@ function Library(){
     }
   }
 
+  // Remote change -> download the profile ONCE after a quiet period, never while the tab is hidden.
+  // (Before: every remote write triggered an immediate full download in every open tab/device.)
+  const scheduleRemoteFetch = (pid, serverTs) => {
+    rtPendingTs = Math.max(rtPendingTs, Number(serverTs) || 0);
+    if(document.hidden) return;
+    clearTimeout(rtTimer);
+    rtTimer = setTimeout(async function run(){
+      if(pid !== ACTIVE_PROFILE_ID || document.hidden) return;
+      if(fetchInFlight){ rtTimer = setTimeout(run, 2000); return; }
+      const ts = rtPendingTs; rtPendingTs = 0;
+      if(!ts || ts <= readLocalCache(pid).ts) return;
+      try { await fetchFreshProfile(pid, ts, false); } catch(e){}
+    }, 5000);
+  };
+  document.addEventListener('visibilitychange', () => {
+    if(document.hidden || !rtPendingTs || !rtProfileId) return;
+    scheduleRemoteFetch(rtProfileId, rtPendingTs);
+  });
+
   // Subscribe ONLY to lightweight users/{uid}/metadata/lastUpdated (~15 bytes)
   const attachRealtime = async (pid) => {
     detachRealtime();
@@ -5177,7 +5201,7 @@ function Library(){
           if(serverTs === lastSentTs) return;
           const localTs = readLocalCache(pid).ts;
           if(serverTs <= localTs) return;
-          fetchFreshProfile(pid, serverTs, false).catch(() => {});
+          scheduleRemoteFetch(pid, serverTs);
         } catch(e){}
       };
       es.addEventListener('put', handleEvent);
@@ -6804,7 +6828,7 @@ window.__translateEnToVi = async function(term, defEn, pos){
     const mk=memKey(uid, cardId);
     let payload=visual;
     if(payload && payload.type==='img' && typeof payload.dataUrl==='string'){
-      const compressed=await compressRasterDataUrl(payload.dataUrl, 256, 0.7);
+      const compressed=await compressRasterDataUrl(payload.dataUrl, 240, 0.6);
       payload={ ...payload, dataUrl: compressed, updatedAt: Date.now() };
     } else if(payload && typeof payload==='object'){
       payload={ ...payload, updatedAt: Date.now() };
@@ -7168,9 +7192,9 @@ Strict visual accuracy rules:
   };
 
   const hasFlashCardArt=async(it)=>{
-    if(!it || it.noImg) return false;
-    if(ART(it)) return true;
+    if(!it) return false;
     if(window.__getCardImageSync && window.__getCardImageSync(it)) return true;
+    if(!it.noImg && ART(it)) return true;
     // Check local IndexedDB cache only (zero bulk Firebase reads)
     const mk=memKey(getImgUid(), it.id);
     const cached=await idbGet(mk);
@@ -7187,12 +7211,9 @@ Strict visual accuracy rules:
     for(const it of items){
       if(!(await hasFlashCardArt(it))) missing.push(it);
     }
-    let targets=missing;
-    let isRegen=false;
-    if(!targets.length){
-      targets=items.slice();
-      isRegen=true;
-    }
+    const targets=missing;
+    const isRegen=false;
+    if(!targets.length) return {count:0, failed:0, regen:false, upToDate:true};
     let done=0, okCount=0, failCount=0, lastError='';
     for(const it of targets){
       done++;
@@ -7206,7 +7227,7 @@ Strict visual accuracy rules:
         lastError=(e&&e.message)||'Could not generate image.';
         if(onProgress) onProgress(done, targets.length, isRegen, it, 'error', lastError);
       }
-      await new Promise(r=>setTimeout(r, 120));
+      await new Promise(r=>setTimeout(r, 700)); // be gentle with Wikimedia
     }
     return {count:okCount, failed:failCount, regen:isRegen, lastError};
   };
