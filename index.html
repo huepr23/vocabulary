@@ -1,14 +1,330 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="refresh" content="0; url=./voca.html">
-  <title>VocabStories — Interactive English Vocabulary Studio</title>
-  <link rel="canonical" href="./voca.html">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="VocabStories">
+<meta name="theme-color" content="#FCF7F8">
+<title>VocabStories — Interactive English Vocabulary Studio</title>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <p>Opening VocabStories…</p>
-  <p><a href="./voca.html">Continue to VocabStories</a></p>
+
+<header class="site-header">
+  <div class="header-inner">
+    <button type="button" class="brand" id="brandHome" aria-label="VocabStories Home">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+          <path d="M9 8h6M9 12h4"/>
+        </svg>
+      </span>
+      <span class="brand-text">
+        <strong>VocabStories</strong>
+        <span><span id="nStories">14</span> stories · <span id="nWords">1727</span> words</span>
+      </span>
+    </button>
+
+    <div class="header-stats">
+      <span class="header-pill"><i class="dot-good"></i> Mastered <b id="stMast">0</b>/<span id="nWords2">1727</span></span>
+      <span>Review pile <b id="stMiss">0</b></span>
+      <span hidden>Best quiz <b id="stBest">–</b></span>
+    </div>
+
+    <div class="header-utils">
+      <div class="acct-wrap" id="accountMenuWrap">
+        <button type="button" class="prof-pill" id="profileSwitchBtn" title="Account menu" aria-label="Account menu" aria-haspopup="true" aria-expanded="false"><img class="prof-av-img" id="profPillImg" alt="" referrerpolicy="no-referrer" hidden><span class="prof-av" id="profPillAv" style="background:#BE185D">VS</span><span id="profPillName">Account</span></button>
+        <div class="acct-menu" id="accountMenu" role="menu" hidden>
+          <div class="acct-menu-head">
+            <img class="acct-menu-av" id="acctMenuImg" alt="" referrerpolicy="no-referrer" hidden>
+            <span class="acct-menu-av-fallback" id="acctMenuAv">VS</span>
+            <div class="acct-menu-meta">
+              <div class="acct-menu-name" id="acctMenuName">Signed out</div>
+              <div class="acct-menu-email" id="acctMenuEmail">Sign in with Google</div>
+            </div>
+          </div>
+          <button type="button" class="acct-signout-btn" id="signOutBtn" role="menuitem">Sign out</button>
+        </div>
+      </div>
+      <button type="button" class="icon-btn" id="cloudSyncOpenBtn" title="Cloud Sync across devices">☁️ <span id="syncBtnLabel">Cloud Sync</span></button>
+      <button type="button" class="icon-btn" id="backupBtn" title="Backup or restore progress" aria-label="Backup or restore progress">💾 <span class="btn-lbl">Backup</span></button>
+      <button type="button" class="icon-btn" id="typeSoundToggle" aria-pressed="false" title="Typing sound effect (On / Off)">⌨️ <span id="typeSoundLabel">Off</span></button>
+      <button type="button" class="icon-btn" id="themeToggle" aria-label="Toggle theme">🌙</button>
+      <button type="button" class="icon-btn" id="collapseMenuBtn" title="Hide top menu for more study space" aria-label="Hide top menu">▲ <span class="btn-lbl">Hide</span></button>
+    </div>
+  </div>
+
+  <div class="nav-strip">
+    <nav class="modes" role="tablist" aria-label="Study sections">
+      <button type="button" role="tab" data-mode="home" aria-selected="true">🏠 Library</button>
+      <button type="button" role="tab" data-mode="read" aria-selected="false">📖 Read</button>
+      <button type="button" role="tab" data-mode="cards" aria-selected="false">🃏 Flashcards</button>
+      <button type="button" role="tab" data-mode="fill" aria-selected="false">✏️ Practice</button>
+      <button type="button" role="tab" data-mode="fam" aria-selected="false">🌳 Word Family</button>
+      <button type="button" role="tab" data-mode="syn" aria-selected="false">🔁 Synonyms</button>
+      <button type="button" role="tab" data-mode="dash" aria-selected="false">📊 Dashboard</button>
+      <button type="button" role="tab" data-mode="search" aria-selected="false">🔍 Search</button>
+      <button type="button" role="tab" data-mode="add" aria-selected="false">＋ New Card</button>
+    </nav>
+  </div>
+</header>
+<button type="button" class="expand-menu-fab" id="expandMenuBtn" hidden aria-label="Show top menu" title="Show top menu">▼ Show menu</button>
+
+<main class="wrap wide" id="mainWrap">
+  <div class="scope" hidden>
+    <label for="scopeSel">Words from</label>
+    <select id="scopeSel"></select>
+    <label for="accSel">Voice</label>
+    <select id="accSel"><option value="en-US">US English</option><option value="en-GB">UK English</option></select>
+    <label for="rateSel">Speed</label>
+    <select id="rateSel"><option value="0.9">Normal</option><option value="0.6">Slow</option></select>
+  </div>
+
+  <div id="practiceBar" hidden></div>
+  <section class="panel" id="panel" aria-live="polite"></section>
+</main>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <span>VocabStories · Progress saves automatically in your browser · Press <kbd>/</kbd> to search</span>
+    <button type="button" class="footer-link" id="footerBackup">Export / Restore Backup</button>
+  </div>
+</footer>
+
+<div class="modal-backdrop" id="backupModal" hidden role="dialog" aria-modal="true" aria-labelledby="backupTitle">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2 id="backupTitle">Sync &amp; Backup Progress</h2>
+      <button type="button" class="x" id="backupClose" aria-label="Close">×</button>
+    </div>
+    <div class="sync-pill ok" id="backupProfileBadge" style="margin-bottom:8px;width:fit-content">🌸 Active profile: Hue Nguyen</div>
+    <p class="clue" style="margin:0">Exports and restores apply only to the active profile above. Use Cloud Sync below to keep each profile synced in real time across your phone, iPad, and computer.</p>
+    <div class="backup-actions">
+      <button type="button" class="btn" id="exportHtmlBtn" style="justify-content:center">🌐 Download Website with My Progress (.html)</button>
+      <button type="button" class="btn ghost" id="exportJsonBtn" style="justify-content:center">⬇️ Download Progress Backup (.json)</button>
+      <label class="file-label" for="importJsonInput">⬆️ Restore from Backup (.json)</label>
+      <input type="file" id="importJsonInput" accept=".json,application/json" hidden>
+    </div>
+    <div class="sync-box">
+      <h3><span>☁️ Cloud Sync (Phone + iPad)</span><span class="sync-pill" id="cloudSyncPill">Device only</span></h3>
+      <p class="clue" style="margin:0;font-size:12.5px">Connect a free Firebase Realtime Database URL to automatically save and merge your progress whenever you study.</p>
+      <input type="url" id="cloudDbUrl" placeholder="https://your-project-default-rtdb.firebaseio.com" autocomplete="off" spellcheck="false" aria-label="Firebase Realtime Database URL">
+      <input type="text" id="cloudSyncKey" placeholder="Profile name (e.g. my-vocab)" autocomplete="off" spellcheck="false" aria-label="Sync profile name">
+      <div class="row" style="margin-top:2px">
+        <button type="button" class="btn sm-btn" id="cloudConnectBtn">Connect &amp; Sync</button>
+        <button type="button" class="btn ghost sm-btn" id="cloudDisconnectBtn" hidden>Disconnect</button>
+      </div>
+    </div>
+    <div class="danger-zone">
+      <button type="button" class="btn ghost delbtn sm-btn" id="resetProgBtn">Reset mastery ticks &amp; review pile</button>
+      <div class="row" id="resetConfirmRow" hidden style="margin-top:10px">
+        <button type="button" class="btn delbtn armed sm-btn" id="resetYesBtn">Yes, reset progress</button>
+        <button type="button" class="btn ghost sm-btn" id="resetNoBtn">Cancel</button>
+      </div>
+    </div>
+    <div class="cmsg" id="backupStatus" role="status"></div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="uploadDocModal" hidden role="dialog" aria-modal="true" aria-labelledby="uploadDocTitle">
+  <div class="modal-card" style="max-width:520px">
+    <div class="modal-head">
+      <h2 id="uploadDocTitle">Upload Document (Word / PDF)</h2>
+      <button type="button" class="x" id="uploadDocClose" aria-label="Close">×</button>
+    </div>
+    <p class="clue" style="margin:0">Choose whether to add your file as a new story or as a sub-story inside an existing story. Yellow-highlighted words automatically become clickable flashcards; documents without highlights load cleanly into Read with no extra flashcards.</p>
+    <div class="up-mode-row" role="group" aria-label="Upload destination">
+      <button type="button" class="up-mode-btn on" id="upModeStory" data-upmode="story">📚 New Story<small>Create a standalone story</small></button>
+      <button type="button" class="up-mode-btn" id="upModeSub" data-upmode="sub">📑 Sub-story (Part)<small>Add into an existing story</small></button>
+    </div>
+    <div class="up-fields" id="upStoryFields">
+      <div><label for="upStoryTitle">Story title <small>(optional — defaults to filename)</small></label><input type="text" id="upStoryTitle" placeholder="e.g. IELTS Reading Test 25"></div>
+      <div><label for="upStorySub">Subtitle / source <small>(optional)</small></label><input type="text" id="upStorySub" placeholder="e.g. Uploaded Document"></div>
+    </div>
+    <div class="up-fields" id="upSubFields" hidden>
+      <div><label for="upTargetStory">Add inside existing story</label><select id="upTargetStory"></select></div>
+      <div><label for="upPartTitle">Sub-story / part title <small>(optional — defaults to filename)</small></label><input type="text" id="upPartTitle" placeholder="e.g. Test 25 · Reading 1"></div>
+    </div>
+    <div class="backup-actions" style="margin-top:6px">
+      <label class="file-label" for="docFileInput" id="docFileLabel">📄 Choose Word (.docx) or PDF (.pdf) file</label>
+      <input type="file" id="docFileInput" accept=".docx,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf" hidden>
+    </div>
+    <div class="cmsg" id="uploadDocStatus" role="status"></div>
+    <div id="uploadedDocsWrap" hidden style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--line)">
+      <div style="font:700 12.5px var(--body);color:var(--muted)">Uploaded documents</div>
+      <div class="up-list" id="uploadedDocsList"></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="editStoriesModal" hidden role="dialog" aria-modal="true" aria-labelledby="editStoriesTitle">
+  <div class="modal-card es-modal-card">
+    <div class="modal-head">
+      <div>
+        <h2 id="editStoriesTitle" style="margin:0">✏️ Edit Stories &amp; Sub-stories</h2>
+        <p class="clue" style="margin:2px 0 0;font-size:12.5px">Edit titles and text online, add new stories or parts, or upload a Word/PDF file.</p>
+      </div>
+      <button type="button" class="x" id="esCloseBtn" aria-label="Close">×</button>
+    </div>
+    <div class="es-layout">
+      <aside class="es-sidebar" aria-label="Stories list">
+        <div class="es-side-actions">
+          <button type="button" class="btn sm-btn es-primary-btn" id="esNewStoryBtn">＋ New Story</button>
+          <button type="button" class="btn ghost sm-btn" id="esNewSubBtn">＋ Sub-story</button>
+          <button type="button" class="btn ghost sm-btn es-upload-btn" id="esUploadDocBtn">📄 Upload Word / PDF</button>
+        </div>
+        <div class="es-tree" id="esTree"></div>
+      </aside>
+      <section class="es-editor" id="esEditorPane" aria-label="Story editor"></section>
+    </div>
+  </div>
+</div>
+
+<div class="vs-toast" id="vsToast" role="status" aria-live="polite"></div>
+
+<div class="modal-backdrop" id="deleteConfirmModal" hidden role="dialog" aria-modal="true" aria-labelledby="delConfirmTitle">
+  <div class="modal-card" style="max-width:440px">
+    <div class="modal-head">
+      <h2 id="delConfirmTitle" style="font-size:18px;line-height:1.3">Delete story?</h2>
+      <button type="button" class="x" id="delConfirmClose" aria-label="Close">×</button>
+    </div>
+    <div class="del-modal-warn" id="delConfirmBody"></div>
+    <p class="clue" id="delConfirmNote" style="margin:0;font-size:12.5px">This action cannot be undone and will sync immediately across your devices.</p>
+    <div class="row" style="justify-content:flex-end;margin-top:8px">
+      <button type="button" class="btn ghost" id="delConfirmCancel">Cancel</button>
+      <button type="button" class="btn del-danger-btn" id="delConfirmOk">🗑️ Delete Permanently</button>
+    </div>
+  </div>
+</div>
+
+<div class="prof-gate" id="profileModal" role="dialog" aria-modal="true" aria-labelledby="profileModalTitle">
+  <div class="prof-gate-inner">
+    <div class="auth-card">
+      <div class="prof-gate-brand" style="margin-bottom:0">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+            <path d="M9 8h6M9 12h4"/>
+          </svg>
+        </span>
+        <strong style="font-family:var(--display);font-size:20px;font-weight:800;letter-spacing:-0.02em">VocabStories</strong>
+      </div>
+      <h1 class="prof-gate-title" id="profileModalTitle" style="font-size:clamp(24px,4vw,30px)">Welcome to VocabStories</h1>
+      <p class="prof-gate-sub" style="margin-bottom:4px;font-size:14.5px">Sign in or create an account with Google to sync your stories, flashcards, and daily streaks across all your devices.</p>
+
+      <div class="auth-loading" id="authLoadingBox">
+        <span class="auth-spinner" aria-hidden="true"></span>
+        <span>Checking your session…</span>
+      </div>
+
+      <button type="button" class="auth-google-btn" id="googleSignInBtn" hidden>
+        <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
+          <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+          <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+          <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+          <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+        </svg>
+        <span id="googleSignInLabel">Continue with Google</span>
+      </button>
+
+      <div class="auth-iab-box" id="openInBrowserBox" hidden>
+        <button type="button" class="auth-iab-btn" id="openInSafariBtn">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"/>
+            <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>
+          </svg>
+          <span id="openInSafariLabel">Mở bằng Safari</span>
+        </button>
+      </div>
+
+      <a class="auth-guide-btn" id="authGuideVideoBtn" href="https://youtu.be/WhpPbly2NU8?si=RGQXc04HruXokiUw" target="_blank" rel="noopener noreferrer">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.4 31.4 0 0 0 0 12a31.4 31.4 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.4 31.4 0 0 0 24 12a31.4 31.4 0 0 0-.5-5.8zM9.6 15.6V8.4l6.3 3.6-6.3 3.6z"/>
+        </svg>
+        <span>Hướng dẫn sử dụng</span>
+      </a>
+
+      <div class="cmsg" id="profileStatus" role="status"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= VOCABSTORIES IMPORT YOUTUBE MODULE ================= -->
+<div class="modal-backdrop" id="ytImportModal" hidden role="dialog" aria-modal="true" aria-labelledby="ytImportTitle">
+  <div class="modal-card yt-modal-card">
+    <div class="modal-head">
+      <h2 id="ytImportTitle">▶️ Import YouTube Video</h2>
+      <button type="button" class="icon-btn" id="ytImportClose" aria-label="Close">✕</button>
+    </div>
+    <p class="clue" style="margin:0;font-size:13.5px">Paste a public English YouTube video link to extract a clean, punctuated transcript with Gemini AI and study it directly in <b>Read</b>.</p>
+
+    <div class="up-fields" style="margin:0;display:grid;gap:12px">
+      <div>
+        <label for="ytUrlIn">YouTube URL</label>
+        <div class="yt-url-row">
+          <input type="url" id="ytUrlIn" placeholder="https://www.youtube.com/watch?v=... or youtu.be/..." autocomplete="off" spellcheck="false">
+          <button type="button" class="btn sm-btn" id="ytFetchBtn">✨ Fetch Transcript</button>
+        </div>
+      </div>
+
+      <div class="yt-preview-wrap" id="ytPreviewWrap" hidden>
+        <iframe id="ytPreviewIframe" title="YouTube Video Preview" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+        <a class="yt-thumb-fallback" id="ytPreviewFallback" href="#" target="_blank" rel="noopener noreferrer" hidden>
+          <img id="ytPreviewThumbImg" alt="YouTube thumbnail">
+          <span class="yt-thumb-play">▶ Watch on YouTube</span>
+          <span class="yt-thumb-note">Inline YouTube player activates on localhost / Vercel (sandbox preview blocks iframe referer)</span>
+        </a>
+      </div>
+
+      <details class="yt-key-box" id="ytKeyDetails">
+        <summary>🔑 Gemini API Key <span id="ytKeyBadge" class="sync-pill" style="margin-left:6px">Not set</span></summary>
+        <div style="margin-top:8px;display:grid;gap:6px">
+          <span>Paste your Gemini API key from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:var(--accent);font-weight:700">Google AI Studio</a> (saved locally on this device and shared across VocabStories).</span>
+          <div class="yt-url-row">
+            <input type="password" id="ytGemKeyIn" placeholder="AIzaSy..." autocomplete="off" spellcheck="false">
+            <button type="button" class="btn ghost sm-btn" id="ytGemKeySaveBtn">Save Key</button>
+          </div>
+        </div>
+      </details>
+
+      <div class="yt-loading-row" id="ytLoadingRow" hidden>
+        <span class="auth-spinner" aria-hidden="true"></span>
+        <span id="ytLoadingText">Extracting English transcript with Gemini AI…</span>
+      </div>
+
+      <div>
+        <label for="ytTitleIn">Story Title</label>
+        <input type="text" id="ytTitleIn" maxlength="120" placeholder="e.g. TED Talk — The Power of Habits">
+      </div>
+
+      <div>
+        <label for="ytTranscriptIn">Transcript <small style="color:var(--muted);font-weight:500">(review or edit before adding to Read)</small></label>
+        <textarea class="yt-transcript-area" id="ytTranscriptIn" placeholder="Fetched transcript will appear here…"></textarea>
+      </div>
+    </div>
+
+    <div class="cmsg" id="ytImportStatus" role="status"></div>
+
+    <div class="row" style="justify-content:flex-end;gap:8px;margin-top:4px">
+      <button type="button" class="btn ghost sm-btn" id="ytCancelBtn">Cancel</button>
+      <button type="button" class="btn sm-btn" id="ytAddReadBtn">📖 Add to Read</button>
+    </div>
+  </div>
+</div>
+
+<!-- ================= END IMPORT YOUTUBE MODULE ================= -->
+
+<!-- ================= VOCABSTORIES INTERACTIVE TOUR MODULE ================= -->
+<!-- ================= END INTERACTIVE TOUR MODULE ================= -->
+  <script src="data.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>
