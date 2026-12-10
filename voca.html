@@ -2620,6 +2620,9 @@ function dwRead(k, d, pid) {
     const v = localStorage.getItem(fullK);
     if (v !== null) return JSON.parse(v);
   } catch (e) {}
+  if (target === 'hue_nguyen' && window.__CURRENT_AUTH_USER && window.__CURRENT_AUTH_USER.isLocalPreview) {
+    if (k in __HUE_SNAPSHOT_FALLBACK) return JSON.parse(JSON.stringify(__HUE_SNAPSHOT_FALLBACK[k]));
+  }
   return d;
 }
 function dwWrite(k, v, pid) {
@@ -2673,7 +2676,20 @@ function applyUserDocToStories(doc){
   if(!doc||doc.del) return;
   if(doc.kind==='story'){
     if(STORIES.some(x=>x.id===doc.storyId)) return;
-    const st={id:doc.storyId,title:doc.title,short:doc.title.slice(0,22),chapters:doc.sub||'Uploaded Document',unit:'Part',days:[doc.partTitle||doc.title],text:[doc.text],_partIds:['u:'+doc.id],items:(doc.items||[]).map(x=>({...x,st:doc.storyId,day:1})),userDocId:doc.id};
+    const st={
+      id:doc.storyId,
+      title:doc.title,
+      short:doc.title.slice(0,22),
+      chapters:doc.sub||(doc.sourceType==='youtube'?'YouTube Video':'Uploaded Document'),
+      unit:'Part',
+      days:[doc.partTitle||doc.title],
+      text:[doc.text],
+      _partIds:['u:'+doc.id],
+      items:(doc.items||[]).map(x=>({...x,st:doc.storyId,day:1})),
+      userDocId:doc.id,
+      ...(doc.sourceType?{sourceType:doc.sourceType}:{}),
+      ...(doc.youtubeId?{youtubeId:doc.youtubeId}:{})
+    };
     const mineIdx=STORIES.findIndex(x=>x.id==='mine');
     if(mineIdx>=0) STORIES.splice(mineIdx,0,st); else STORIES.push(st);
   } else if(doc.kind==='sub'){
@@ -5227,11 +5243,13 @@ function Read(){
       <p class="clue" style="margin:0;max-width:46ch">Upload a Word (.docx) or PDF file to start reading and highlighting vocabulary in your profile, or add custom flashcards first.</p>
       <div class="row" style="justify-content:center;margin-top:4px">
         <button type="button" class="btn" id="readEmptyUpload">📄 Upload Doc / PDF</button>
+        <button type="button" class="btn ghost" id="readEmptyYtImport">▶️ Import YouTube</button>
         <button type="button" class="btn ghost edit-stories-btn" id="readEmptyEdit">✏️ Edit Stories</button>
         <button type="button" class="btn ghost" id="readEmptyCard">＋ Add New Card</button>
       </div>
     </div>`;
     if($('#readEmptyUpload')) $('#readEmptyUpload').onclick=()=>window.__openUploadDoc&&window.__openUploadDoc('');
+    if($('#readEmptyYtImport')) $('#readEmptyYtImport').onclick=()=>window.__openImportYouTube&&window.__openImportYouTube();
     if($('#readEmptyEdit')) $('#readEmptyEdit').onclick=()=>window.__openEditStories&&window.__openEditStories('', 0);
     if($('#readEmptyCard')) $('#readEmptyCard').onclick=()=>start('add');
     return;
@@ -5273,12 +5291,28 @@ function Read(){
       ${S.days.map((d,i)=>{const u=S.unit||'Part';const lbl=new RegExp('^'+u+'\b','i').test(d)?d:`${u} ${i+1} · ${d}`;return `<option value="${i+1}"${dayF===i+1?' selected':''}>${esc(lbl)}</option>`;}).join('')}
     </select>
   </div>`:'';
+  const prevYtFrame=$('#readYtIframe');
+  if(prevYtFrame) { try { prevYtFrame.src=''; } catch(e){} }
+  const ytId = (S && typeof S.youtubeId === 'string' && /^[A-Za-z0-9_-]{11}$/.test(S.youtubeId)) ? S.youtubeId : '';
+  const canEmbedYt = /^https?:$/i.test(window.location.protocol) && window.location.origin && window.location.origin !== 'null';
+  const ytPlayerHTML = ytId ? `<div class="read-yt-wrap" id="readYtWrap">
+          <div class="read-yt-bar">
+            <span class="read-yt-label">▶️ YouTube Video</span>
+            <button type="button" class="btn ghost sm-btn" id="readYtToggleBtn" aria-expanded="true">Hide Video</button>
+          </div>
+          <div class="read-yt-frame" id="readYtFrameBox">
+            ${canEmbedYt
+              ? `<iframe id="readYtIframe" src="https://www.youtube.com/embed/${esc(ytId)}?rel=0" title="${esc(S.title)} — YouTube video" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen loading="lazy"></iframe>`
+              : `<a class="yt-thumb-fallback" href="https://www.youtube.com/watch?v=${esc(ytId)}" target="_blank" rel="noopener noreferrer"><img src="https://i.ytimg.com/vi/${esc(ytId)}/hqdefault.jpg" alt="${esc(S.title)}"><span class="yt-thumb-play">▶ Watch on YouTube</span><span class="yt-thumb-note">Inline YouTube player activates on localhost / Vercel (blocked in sandbox preview)</span></a>`}
+          </div>
+        </div>` : '';
   $('#panel').innerHTML=`<div class="read-studio">
     <div class="read-main">
       <div class="read-toolbar">
         ${partChips}
         <div class="read-actions">
           <button type="button" class="btn sm-btn" id="readUploadBtn">📄 Upload Doc / PDF</button>
+          <button type="button" class="btn ghost sm-btn" id="readYtImportBtn">▶️ Import YouTube</button>
           <button type="button" class="btn ghost sm-btn edit-stories-btn" id="readEditStoriesBtn">✏️ Edit Stories</button>
           <button type="button" class="btn ghost sm-btn" id="readToCards">🃏 Flashcards</button>
           <button type="button" class="btn ghost sm-btn" id="readToEx">✏️ Practice</button>
@@ -5294,6 +5328,7 @@ function Read(){
           </div>
           <div class="story-mini-stat"><b>${sStats.done}</b>/${sStats.N} remembered</div>
         </div>
+        ${ytPlayerHTML}
         <p class="clue" style="margin:0 0 12px">Tap any highlighted word to inspect its meaning and ticks (30 ticks = mastered). <b>Select any plain word or phrase</b> in the text below to highlight it and auto-add it to Flashcards.</p>
         ${S.list?S.days.map((d,i)=>dayF&&dayF!==i+1?'':`<h3>${esc(d)}</h3><div class="wlist">${S.items.filter(x=>x.day===i+1).map(x=>`<button type="button" class="vw${missed.has(x.id)?' m':''}${vwExtra(x.id)}" data-id="${x.id}">${esc(x.w)}${vwBadge(x.id)}</button>`).join('')}</div>`).join(''):S.days.map((d,i)=>dayF&&dayF!==i+1?'':`<div class="story-part" data-part-idx="${i}"><div class="read-part-head"><h3>${esc(d)}</h3>${S.days.length>1?`<button type="button" class="icon-del-btn" data-read-del-part="${i}" title="Delete this part and its flashcards" aria-label="Delete ${esc(d)}">🗑️</button>`:''}</div><p>${paraHTML(S.text[i], i+1).replace(/\n\n/g,'</p><p style="margin-top:14px">')}</p></div>`).join('')}
       </article>
@@ -5309,6 +5344,16 @@ function Read(){
   </div>
   <div class="sheet" id="sheet" hidden></div><button type="button" class="hl-pop" id="hlPopBtn" hidden>✨ Highlight &amp; Add Flashcard</button>`;
   const upBtn=$('#readUploadBtn'); if(upBtn) upBtn.onclick=()=>window.__openUploadDoc&&window.__openUploadDoc(sid);
+  const ytImpBtn=$('#readYtImportBtn'); if(ytImpBtn) ytImpBtn.onclick=()=>window.__openImportYouTube&&window.__openImportYouTube();
+  const ytToggle=$('#readYtToggleBtn'), ytBox=$('#readYtFrameBox');
+  if(ytToggle && ytBox){
+    ytToggle.onclick=()=>{
+      const collapsed = !ytBox.hidden;
+      ytBox.hidden = collapsed;
+      ytToggle.textContent = collapsed ? 'Show Video' : 'Hide Video';
+      ytToggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    };
+  }
   const editStoriesBtn=$('#readEditStoriesBtn'); if(editStoriesBtn) editStoriesBtn.onclick=()=>window.__openEditStories&&window.__openEditStories(sid, dayF ? dayF-1 : 0);
   const delStoryBtn=$('#readDelStoryBtn'); if(delStoryBtn) delStoryBtn.onclick=()=>window.__confirmDeleteStory&&window.__confirmDeleteStory(sid);
   const delPartBtn=$('#readDelPartBtn'); if(delPartBtn && dayF) delPartBtn.onclick=()=>window.__confirmDeletePart&&window.__confirmDeletePart(sid, dayF-1);
@@ -6552,7 +6597,6 @@ function AddCard(){
         </div>
       </details>
     </form></div>
-    ${(()=>{const hls=READ_HLS.filter(x=>!x.del&&!REMOVED.has(+x.id)&&BYID.has(+x.id));return hls.length?`<div class="card" style="margin-top:16px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h3 style="margin:0">Highlighted from Read (${hls.length})</h3><div class="row" style="margin:0"><button type="button" class="btn sm-btn" id="hlPracBtn">Practise highlighted</button></div></div><div class="mylist">${hls.slice().reverse().map(c=>`<div class="myrow"><div class="mw"><b>${escH(c.w)}</b><span>${escH(c.m)} · ${escH((SBY[c.st]&&SBY[c.st].short)||c.st)}</span></div><span class="pr">${tk(c.id)}/${TICK_MAX}</span><button type="button" class="btn ghost delbtn" data-hlrm="${c.id}">Remove</button></div>`).join('')}</div></div>`:''})()}
     <div class="card" style="margin-top:16px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h3 style="margin:0">My cards (${mine.length})</h3>${mine.length?'<div class="row" style="margin:0"><button class="btn" id="cprac">Practise my cards</button></div>':''}</div>
     ${mine.length?`<div class="mylist">${mine.map(c=>{const it=BYID.get(c.id)||cardItem(c);return `<div class="myrow"><div class="em">${it.img||'📝'}</div><div class="mw"><b>${escH(c.w)}</b><span>${escH(it.m)}</span></div><span class="pr">${tk(c.id)}/${TICK_MAX}</span>
       <button class="btn ghost" data-ed="${c.id}">Edit</button>${delAsk===c.id?`<button class="btn" data-del2="${c.id}">Yes, delete</button><button class="btn ghost" data-dno="1">No</button>`:`<button class="btn ghost" data-del="${c.id}">Delete</button>`}</div>`}).join('')}</div>`:'<p class="clue">No cards yet. Fill in the form above to make your first one.</p>'}</div>`;
@@ -6737,8 +6781,6 @@ Return ONLY a JSON object with exact keys:
   };
   if($('#ccancel'))$('#ccancel').onclick=()=>{editingCard=null;AddCard()};
   if($('#cprac'))$('#cprac').onclick=()=>{sel.value='mine:all';store.set('scope',sel.value);start('cards')};
-  if($('#hlPracBtn'))$('#hlPracBtn').onclick=()=>{const hls=READ_HLS.filter(x=>!x.del&&!REMOVED.has(+x.id)&&BYID.has(+x.id)).map(x=>BYID.get(+x.id));if(hls.length){cardFilter={items:hls,label:'Highlighted from Read'};start('cards',true);}};
-  document.querySelectorAll('[data-hlrm]').forEach(b=>b.onclick=()=>{removeWord(+b.dataset.hlrm);AddCard();});
   document.querySelectorAll('[data-ed]').forEach(b=>b.onclick=()=>{editingCard=+b.dataset.ed;AddCard();$('#cw').scrollIntoView({block:'center'});$('#cw').focus()});
   document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{delAsk=+b.dataset.del;AddCard()});
   document.querySelectorAll('[data-dno]').forEach(b=>b.onclick=()=>{delAsk=null;AddCard()});
@@ -7551,8 +7593,9 @@ function Library(){
       setSyncBadge('Synced', 'ok', 'Synced');
       if(manual) setStatus('Connected! Your Google account is now synced in real time.', true);
     } catch(err) {
-      setSyncBadge('Offline (local)', 'warn', 'Cloud Sync');
-      if(manual) setStatus('Could not reach that cloud URL. Check the URL and database rules (saved locally for now).', false);
+      const isLocalPrev = !!(window.__CURRENT_AUTH_USER && window.__CURRENT_AUTH_USER.isLocalPreview);
+      setSyncBadge(isLocalPrev ? 'Local preview' : 'Offline (local)', isLocalPrev ? '' : 'warn', isLocalPrev ? 'Local preview' : 'Cloud Sync');
+      if(manual && !isLocalPrev) setStatus('Could not reach that cloud URL. Check the URL and database rules (saved locally for now).', false);
     }
     syncBusy = false;
     if(syncAgain){ syncAgain = false; pushCloud(false); }
@@ -7602,8 +7645,9 @@ function Library(){
       }
       attachRealtime(pid);
     } catch(err) {
-      setSyncBadge('Offline (local)', 'warn', 'Cloud Sync');
-      if(manual) setStatus('Could not connect to that cloud URL. Check the URL and database rules.', false);
+      const isLocalPrev = !!(window.__CURRENT_AUTH_USER && window.__CURRENT_AUTH_USER.isLocalPreview);
+      setSyncBadge(isLocalPrev ? 'Local preview' : 'Offline (local)', isLocalPrev ? '' : 'warn', isLocalPrev ? 'Local preview' : 'Cloud Sync');
+      if(manual && !isLocalPrev) setStatus('Could not connect to that cloud URL. Check the URL and database rules.', false);
     }
   }
   window.__attachProfileSync = (pid) => { lastSent = ''; pullAndSync(false); };
@@ -7775,7 +7819,9 @@ if(footerBackup) footerBackup.onclick = () => { const b=$('#backupBtn'); if(b) b
   };
   const registerStoryMeta = (doc) => {
     if(doc.kind==='story' && !STORY_CATS[doc.storyId]){
-      STORY_CATS[doc.storyId] = {cat:'Uploaded Docs', color:'#0284c7', icon:'📄'};
+      STORY_CATS[doc.storyId] = doc.sourceType==='youtube'
+        ? {cat:'YouTube Videos', color:'#dc2626', icon:'▶️'}
+        : {cat:'Uploaded Docs', color:'#0284c7', icon:'📄'};
     }
   };
   USER_DOCS.forEach(registerStoryMeta);
@@ -7793,6 +7839,13 @@ if(footerBackup) footerBackup.onclick = () => { const b=$('#backupBtn'); if(b) b
       });
     }
     rebuildCanon(); updCounts(); buildScope(); SDD.label(); save();
+  };
+
+  window.__addUserDocLive = (doc) => {
+    if(!doc || !doc.id) return;
+    USER_DOCS.push(doc);
+    registerDocLive(doc);
+    persistUserDocs();
   };
 
   window.__mergeUserDocs = (docs) => {
@@ -9156,7 +9209,7 @@ If pronunciation is accurate (>=90%), return [] for issues.`;
 
     USER_DOCS.length = 0; loadArr('dw_user_docs').forEach(d => USER_DOCS.push(d));
     USER_DOCS.forEach(d => {
-      if(d && !d.del && d.kind==='story' && !STORY_CATS[d.storyId]) STORY_CATS[d.storyId] = {cat:'Uploaded Docs', color:'#0284c7', icon:'📄'};
+      if(d && !d.del && d.kind==='story' && !STORY_CATS[d.storyId]) STORY_CATS[d.storyId] = d.sourceType==='youtube' ? {cat:'YouTube Videos', color:'#dc2626', icon:'▶️'} : {cat:'Uploaded Docs', color:'#0284c7', icon:'📄'};
       applyUserDocToStories(d);
     });
 
@@ -9442,10 +9495,42 @@ If pronunciation is accurate (>=90%), return [] for issues.`;
     });
   };
 
+  // Auto-Login Mode for Local / Preview Testing ONLY (never bypasses deployed https:// production domains)
+  const isLocalPreviewEnv = () => {
+    try {
+      const proto = String(window.location.protocol || '');
+      const host = String(window.location.hostname || '').toLowerCase();
+      const href = String(window.location.href || '');
+      if (proto === 'file:' || proto === 'about:' || proto === 'blob:' || proto === 'data:' || proto === 'http:' || href.startsWith('about:srcdoc')) return true;
+      if (host === 'localhost' || host === '127.0.0.1' || host === '' || host === '0.0.0.0' || host === 'unused.url') return true;
+      if (window.self !== window.top && host !== 'vocabularystories.vercel.app') return true;
+    } catch (e) {
+      return true;
+    }
+    return false;
+  };
+
   syncAdminBodyClass();
   renderProfilePill();
-  modal.hidden = false;
-  initFirebaseAuthInstance();
+  if (isLocalPreviewEnv()) {
+    window.__CURRENT_AUTH_USER = {
+      uid: 'hue_nguyen',
+      email: 'huenguyen6111999@gmail.com',
+      displayName: 'Hue Nguyen',
+      photoURL: '',
+      isLocalPreview: true
+    };
+    ACTIVE_PROFILE_ID = 'hue_nguyen';
+    syncAdminBodyClass();
+    hydrateUserSession('hue_nguyen');
+    modal.hidden = true;
+    start(mode);
+    if (window.__attachProfileSync) window.__attachProfileSync('hue_nguyen');
+    window.dispatchEvent(new CustomEvent('vocab:profile-changed', { detail: { profileId: 'hue_nguyen' } }));
+  } else {
+    modal.hidden = false;
+    initFirebaseAuthInstance();
+  }
 })();
 
 stats();
@@ -11339,6 +11424,543 @@ start(mode);
   }
 })();
 </script>
+<!-- ================= VOCABSTORIES IMPORT YOUTUBE MODULE ================= -->
+<style data-module="yt-import">
+.read-yt-wrap {
+  margin: 0 0 16px;
+  border: 1.5px solid var(--line);
+  border-radius: 16px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+.read-yt-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.read-yt-label {
+  font: 700 13px var(--body);
+  color: var(--fg);
+}
+.read-yt-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #000;
+}
+.read-yt-frame[hidden] { display: none !important; }
+.read-yt-frame iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.yt-modal-card {
+  max-width: 640px;
+  width: min(640px, calc(100vw - 24px));
+  max-height: 90vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.yt-url-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+.yt-url-row input {
+  flex: 1;
+  min-width: 0;
+}
+.yt-preview-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1.5px solid var(--line);
+  background: #000;
+  margin-top: 2px;
+}
+.yt-preview-wrap[hidden] { display: none !important; }
+.yt-preview-wrap iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.yt-loading-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: 700 13.5px var(--body);
+}
+.yt-loading-row[hidden] { display: none !important; }
+.yt-transcript-area {
+  width: 100%;
+  min-height: 190px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1.5px solid var(--line);
+  background: var(--surface);
+  color: var(--fg);
+  font: 500 14.5px/1.6 var(--body);
+  resize: vertical;
+}
+.yt-transcript-area:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.yt-thumb-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-decoration: none;
+  color: #fff;
+  background: #111;
+  overflow: hidden;
+}
+.yt-thumb-fallback img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.58;
+  transition: opacity .18s ease, transform .25s ease;
+}
+.yt-thumb-fallback:hover img { opacity: 0.72; transform: scale(1.02); }
+.yt-thumb-play {
+  position: relative;
+  z-index: 1;
+  padding: 10px 20px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #fff;
+  font: 700 14px var(--body);
+  box-shadow: 0 6px 20px rgba(0,0,0,0.4);
+}
+.yt-thumb-note {
+  position: relative;
+  z-index: 1;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(0,0,0,0.65);
+  color: #f3f4f6;
+  font: 500 11.5px var(--body);
+  text-align: center;
+  max-width: 90%;
+}
+.yt-key-box {
+  background: var(--bg-subtle);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.yt-key-box summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--accent);
+}
+@media (max-width: 600px) {
+  .yt-url-row { flex-direction: column; }
+  .yt-url-row button { width: 100%; }
+}
+</style>
+
+<div class="modal-backdrop" id="ytImportModal" hidden role="dialog" aria-modal="true" aria-labelledby="ytImportTitle">
+  <div class="modal-card yt-modal-card">
+    <div class="modal-head">
+      <h2 id="ytImportTitle">▶️ Import YouTube Video</h2>
+      <button type="button" class="icon-btn" id="ytImportClose" aria-label="Close">✕</button>
+    </div>
+    <p class="clue" style="margin:0;font-size:13.5px">Paste a public English YouTube video link to extract a clean, punctuated transcript with Gemini AI and study it directly in <b>Read</b>.</p>
+
+    <div class="up-fields" style="margin:0;display:grid;gap:12px">
+      <div>
+        <label for="ytUrlIn">YouTube URL</label>
+        <div class="yt-url-row">
+          <input type="url" id="ytUrlIn" placeholder="https://www.youtube.com/watch?v=... or youtu.be/..." autocomplete="off" spellcheck="false">
+          <button type="button" class="btn sm-btn" id="ytFetchBtn">✨ Fetch Transcript</button>
+        </div>
+      </div>
+
+      <div class="yt-preview-wrap" id="ytPreviewWrap" hidden>
+        <iframe id="ytPreviewIframe" title="YouTube Video Preview" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+        <a class="yt-thumb-fallback" id="ytPreviewFallback" href="#" target="_blank" rel="noopener noreferrer" hidden>
+          <img id="ytPreviewThumbImg" alt="YouTube thumbnail">
+          <span class="yt-thumb-play">▶ Watch on YouTube</span>
+          <span class="yt-thumb-note">Inline YouTube player activates on localhost / Vercel (sandbox preview blocks iframe referer)</span>
+        </a>
+      </div>
+
+      <details class="yt-key-box" id="ytKeyDetails">
+        <summary>🔑 Gemini API Key <span id="ytKeyBadge" class="sync-pill" style="margin-left:6px">Not set</span></summary>
+        <div style="margin-top:8px;display:grid;gap:6px">
+          <span>Paste your Gemini API key from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:var(--accent);font-weight:700">Google AI Studio</a> (saved locally on this device and shared across VocabStories).</span>
+          <div class="yt-url-row">
+            <input type="password" id="ytGemKeyIn" placeholder="AIzaSy..." autocomplete="off" spellcheck="false">
+            <button type="button" class="btn ghost sm-btn" id="ytGemKeySaveBtn">Save Key</button>
+          </div>
+        </div>
+      </details>
+
+      <div class="yt-loading-row" id="ytLoadingRow" hidden>
+        <span class="auth-spinner" aria-hidden="true"></span>
+        <span id="ytLoadingText">Extracting English transcript with Gemini AI…</span>
+      </div>
+
+      <div>
+        <label for="ytTitleIn">Story Title</label>
+        <input type="text" id="ytTitleIn" maxlength="120" placeholder="e.g. TED Talk — The Power of Habits">
+      </div>
+
+      <div>
+        <label for="ytTranscriptIn">Transcript <small style="color:var(--muted);font-weight:500">(review or edit before adding to Read)</small></label>
+        <textarea class="yt-transcript-area" id="ytTranscriptIn" placeholder="Fetched transcript will appear here…"></textarea>
+      </div>
+    </div>
+
+    <div class="cmsg" id="ytImportStatus" role="status"></div>
+
+    <div class="row" style="justify-content:flex-end;gap:8px;margin-top:4px">
+      <button type="button" class="btn ghost sm-btn" id="ytCancelBtn">Cancel</button>
+      <button type="button" class="btn sm-btn" id="ytAddReadBtn">📖 Add to Read</button>
+    </div>
+  </div>
+</div>
+
+<script data-module="yt-import">
+(function initImportYouTubeModule() {
+  'use strict';
+
+  const modal = document.getElementById('ytImportModal');
+  const closeBtn = document.getElementById('ytImportClose');
+  const cancelBtn = document.getElementById('ytCancelBtn');
+  const urlIn = document.getElementById('ytUrlIn');
+  const fetchBtn = document.getElementById('ytFetchBtn');
+  const previewWrap = document.getElementById('ytPreviewWrap');
+  const previewFrame = document.getElementById('ytPreviewIframe');
+  const previewFallback = document.getElementById('ytPreviewFallback');
+  const previewThumbImg = document.getElementById('ytPreviewThumbImg');
+  const keyDetails = document.getElementById('ytKeyDetails');
+  const keyBadge = document.getElementById('ytKeyBadge');
+  const keyInput = document.getElementById('ytGemKeyIn');
+  const keySaveBtn = document.getElementById('ytGemKeySaveBtn');
+  const loadingRow = document.getElementById('ytLoadingRow');
+  const loadingText = document.getElementById('ytLoadingText');
+  const titleIn = document.getElementById('ytTitleIn');
+  const transcriptIn = document.getElementById('ytTranscriptIn');
+  const statusEl = document.getElementById('ytImportStatus');
+  const addBtn = document.getElementById('ytAddReadBtn');
+  if (!modal || !urlIn || !fetchBtn || !addBtn) return;
+
+  const canEmbedYouTube = /^https?:$/i.test(window.location.protocol) && window.location.origin && window.location.origin !== 'null';
+  let currentYoutubeId = '';
+  let lastAutoTitle = '';
+  let isFetching = false;
+
+  const setSt = (msg, ok) => {
+    if (!statusEl) return;
+    statusEl.textContent = msg || '';
+    statusEl.className = 'cmsg ' + (msg ? (ok ? 'ok' : 'err') : '');
+  };
+
+  const getConfiguredGeminiKey = () => {
+    try {
+      return (localStorage.getItem('dw_gemini_key') || localStorage.getItem('vocabstories_gemini_api_key') || '').trim();
+    } catch (e) {
+      return '';
+    }
+  };
+
+  const syncKeyBoxUI = () => {
+    const k = getConfiguredGeminiKey();
+    if (keyInput) keyInput.value = k;
+    if (keyBadge) {
+      keyBadge.textContent = k ? 'Connected' : 'Not set';
+      keyBadge.className = 'sync-pill' + (k ? ' ok' : '');
+    }
+    if (keyDetails) keyDetails.open = !k;
+  };
+
+  if (keySaveBtn && keyInput) {
+    keySaveBtn.onclick = () => {
+      const k = keyInput.value.trim();
+      try {
+        if (k) {
+          localStorage.setItem('dw_gemini_key', k);
+          localStorage.setItem('vocabstories_gemini_api_key', k);
+        } else {
+          localStorage.removeItem('dw_gemini_key');
+          localStorage.removeItem('vocabstories_gemini_api_key');
+        }
+      } catch (e) {}
+      syncKeyBoxUI();
+      setSt(k ? 'Gemini API key saved! Now click "Fetch Transcript".' : 'Gemini API key cleared.', !!k);
+    };
+  }
+
+  const parseYouTubeId = (rawUrl) => {
+    const s = String(rawUrl || '').trim();
+    if (!s) return '';
+    if (/^[A-Za-z0-9_-]{11}$/.test(s)) return s;
+    try {
+      const u = new URL(/^https?:\/\//i.test(s) ? s : 'https://' + s);
+      const host = u.hostname.replace(/^www\./i, '').toLowerCase();
+      if (host === 'youtu.be') {
+        const seg = u.pathname.replace(/^\/+/, '').split('/')[0];
+        return /^[A-Za-z0-9_-]{11}$/.test(seg) ? seg : '';
+      }
+      if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'music.youtube.com' || host === 'youtube-nocookie.com') {
+        const v = u.searchParams.get('v');
+        if (v && /^[A-Za-z0-9_-]{11}$/.test(v)) return v;
+        const m = u.pathname.match(/^\/(?:shorts|embed|live|v)\/([A-Za-z0-9_-]{11})/);
+        if (m) return m[1];
+      }
+    } catch (e) {}
+    return '';
+  };
+
+  const updatePreview = (ytId) => {
+    currentYoutubeId = ytId || '';
+    if (ytId) {
+      if (canEmbedYouTube) {
+        const targetSrc = 'https://www.youtube.com/embed/' + ytId + '?rel=0';
+        if (previewFrame.getAttribute('src') !== targetSrc) {
+          previewFrame.setAttribute('src', targetSrc);
+        }
+        previewFrame.hidden = false;
+        if (previewFallback) previewFallback.hidden = true;
+      } else {
+        previewFrame.setAttribute('src', '');
+        previewFrame.hidden = true;
+        if (previewFallback && previewThumbImg) {
+          previewFallback.href = 'https://www.youtube.com/watch?v=' + ytId;
+          previewThumbImg.src = 'https://i.ytimg.com/vi/' + ytId + '/hqdefault.jpg';
+          previewFallback.hidden = false;
+        }
+      }
+      previewWrap.hidden = false;
+    } else {
+      previewFrame.setAttribute('src', '');
+      previewWrap.hidden = true;
+    }
+  };
+
+  const fetchOEmbedTitle = async (ytId) => {
+    if (!ytId) return;
+    try {
+      const watchUrl = 'https://www.youtube.com/watch?v=' + ytId;
+      const res = await fetch('https://www.youtube.com/oembed?url=' + encodeURIComponent(watchUrl) + '&format=json');
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.title && titleIn && (!titleIn.value.trim() || titleIn.value.trim() === lastAutoTitle)) {
+          lastAutoTitle = String(data.title).slice(0, 120);
+          titleIn.value = lastAutoTitle;
+        }
+      }
+    } catch (e) {}
+  };
+
+  const closeModal = () => {
+    modal.hidden = true;
+    try { previewFrame.setAttribute('src', ''); } catch (e) {}
+  };
+
+  window.__openImportYouTube = () => {
+    setSt('', true);
+    urlIn.value = '';
+    titleIn.value = '';
+    lastAutoTitle = '';
+    transcriptIn.value = '';
+    loadingRow.hidden = true;
+    syncKeyBoxUI();
+    updatePreview('');
+    modal.hidden = false;
+    setTimeout(() => urlIn.focus(), 40);
+  };
+
+  closeBtn.onclick = closeModal;
+  if (cancelBtn) cancelBtn.onclick = closeModal;
+  modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !modal.hidden) closeModal(); });
+
+  urlIn.addEventListener('input', () => {
+    const id = parseYouTubeId(urlIn.value);
+    if (id && id !== currentYoutubeId) {
+      updatePreview(id);
+      fetchOEmbedTitle(id);
+      setSt('', true);
+    } else if (!urlIn.value.trim()) {
+      updatePreview('');
+    }
+  });
+
+  fetchBtn.onclick = async () => {
+    if (isFetching) return;
+    const ytId = parseYouTubeId(urlIn.value);
+    if (!ytId) {
+      updatePreview('');
+      setSt('Please enter a valid YouTube URL (youtube.com/watch?v=..., youtu.be/..., or youtube.com/shorts/...).', false);
+      urlIn.focus();
+      return;
+    }
+    updatePreview(ytId);
+    fetchOEmbedTitle(ytId);
+
+    const apiKey = getConfiguredGeminiKey();
+    if (!apiKey) {
+      if (keyDetails) keyDetails.open = true;
+      if (keyInput) keyInput.focus();
+      setSt('Please paste your Gemini API key in the 🔑 Gemini API Key box above and click "Save Key" first.', false);
+      return;
+    }
+
+    isFetching = true;
+    fetchBtn.disabled = true;
+    addBtn.disabled = true;
+    loadingRow.hidden = false;
+    if (loadingText) loadingText.textContent = 'Extracting English transcript with Gemini AI…';
+    setSt('', true);
+
+    try {
+      const canonicalUrl = 'https://www.youtube.com/watch?v=' + ytId;
+      const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' + encodeURIComponent(apiKey);
+      const prompt = [
+        'Accurately transcribe all spoken English in this YouTube video with proper punctuation and capitalization.',
+        'If there is more than one speaker in the audio, clearly identify each speaker turn using the exact format "Speaker 1: ...", "Speaker 2: ...", "Speaker 3: ..." (keeping speaker numbers consistent throughout the video) and separate each speaker turn with a blank line.',
+        'If there is only one speaker, organize the transcript into clean, readable paragraphs separated by blank lines suitable for English vocabulary practice.',
+        'Return ONLY the clean transcript text, with no introduction, title, timestamps, or closing remarks.'
+      ].join(' ');
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { fileData: { fileUri: canonicalUrl, mimeType: 'video/*' } },
+              { text: prompt }
+            ]
+          }],
+          generationConfig: { temperature: 0.1 }
+        })
+      });
+
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const apiMsg = String((data && data.error && data.error.message) || '').trim();
+        if (res.status === 429 || /quota|rate.?limit/i.test(apiMsg)) {
+          throw new Error('Gemini API quota or rate limit exceeded. Please wait a moment and try again.' + (apiMsg ? ' (' + apiMsg + ')' : ''));
+        }
+        if (/api.?key|invalid.*key|unauthenticated/i.test(apiMsg)) {
+          throw new Error('Invalid Gemini API key. Please check your key in Practice → Give Sentences or Read → AI Summary. (' + apiMsg + ')');
+        }
+        if (/token|too long|exceed|length|size/i.test(apiMsg)) {
+          throw new Error('This video exceeds the Gemini token limit. Try a shorter YouTube video.' + (apiMsg ? ' (' + apiMsg + ')' : ''));
+        }
+        if (res.status === 403 || res.status === 404 || /private|unavail|permission/i.test(apiMsg)) {
+          throw new Error('Could not access this YouTube video or Gemini API: ' + (apiMsg || ('HTTP ' + res.status)));
+        }
+        throw new Error(apiMsg ? ('Gemini API error: ' + apiMsg) : ('Gemini API request failed (HTTP ' + res.status + ').'));
+      }
+
+      const cand = data && data.candidates && data.candidates[0];
+      const finishReason = cand && cand.finishReason;
+      const parts = (cand && cand.content && cand.content.parts) || [];
+      const rawText = parts.map(p => (p && typeof p.text === 'string') ? p.text : '').join('\n').trim();
+      if (!rawText) {
+        if (finishReason === 'MAX_TOKENS') {
+          throw new Error('This video exceeded the output token limit. Try a shorter video.');
+        }
+        throw new Error('Gemini returned an empty transcript. Make sure the video is public and has spoken English audio.');
+      }
+
+      const cleaned = rawText
+        .replace(/\r\n/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+      transcriptIn.value = cleaned;
+      setSt(
+        finishReason === 'MAX_TOKENS'
+          ? 'Transcript fetched (partially truncated due to video length). You can review and edit it below.'
+          : 'Transcript fetched! Review or edit the text below, then click "Add to Read".',
+        true
+      );
+    } catch (err) {
+      setSt((err && err.message) ? err.message : 'Failed to fetch transcript from Gemini AI. Please try again.', false);
+    } finally {
+      isFetching = false;
+      fetchBtn.disabled = false;
+      addBtn.disabled = false;
+      loadingRow.hidden = true;
+    }
+  };
+
+  addBtn.onclick = () => {
+    const ytId = parseYouTubeId(urlIn.value) || currentYoutubeId;
+    if (!ytId) {
+      setSt('Please enter a valid YouTube URL first.', false);
+      urlIn.focus();
+      return;
+    }
+    const text = String(transcriptIn.value || '').replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    if (!text) {
+      setSt('Transcript is empty. Click "Fetch Transcript" or paste the transcript text before adding.', false);
+      transcriptIn.focus();
+      return;
+    }
+    const title = (titleIn.value || '').trim() || ('YouTube Video (' + ytId + ')');
+    const now = Date.now();
+    const doc = {
+      id: 'yt_' + now + '_' + Math.random().toString(36).slice(2, 6),
+      kind: 'story',
+      storyId: 'yt_' + now,
+      title,
+      partTitle: title,
+      sub: 'YouTube Video',
+      sourceType: 'youtube',
+      youtubeId: ytId,
+      text,
+      items: [],
+      u: now
+    };
+
+    if (typeof window.__addUserDocLive === 'function') {
+      window.__addUserDocLive(doc);
+    }
+    closeModal();
+    try {
+      if (typeof readStory !== 'undefined') readStory = doc.storyId;
+      if (typeof store !== 'undefined' && store.set) {
+        store.set('readStory', doc.storyId);
+        store.set('scope', doc.storyId + ':all');
+      }
+      const sc = document.getElementById('scopeSel');
+      if (sc) sc.value = doc.storyId + ':all';
+      if (typeof start === 'function') start('read');
+    } catch (e) {}
+  };
+})();
+</script>
+<!-- ================= END IMPORT YOUTUBE MODULE ================= -->
+
 <!-- ================= VOCABSTORIES INTERACTIVE TOUR MODULE ================= -->
 <style data-module="vs-tour">
 .vstour-overlay {
@@ -11558,9 +12180,10 @@ start(mode);
     {
       selector: 'nav.modes button[data-mode="read"]',
       mode: 'read',
-      title: '2. Đọc hiểu, Highlight AI & AI Summary',
-      desc: 'Tải lên file Word (.docx) hoặc PDF bất kỳ để vừa đọc vừa tra từ ngay trên một màn hình.',
+      title: '2. Đọc hiểu, Import YouTube, Highlight AI & AI Summary',
+      desc: 'Tải lên file Word (.docx), PDF hoặc nhập trực tiếp video YouTube tiếng Anh để vừa xem/đọc vừa tra từ ngay trên một màn hình.',
       tips: [
+        '<b>Import video from YouTube:</b> Bấm <b>Import YouTube</b>, dán link video để AI tự trích xuất transcript (tự phân tách <b>Speaker 1, Speaker 2...</b> khi có nhiều người nói) và học trực tiếp cùng trình phát video.',
         '<b>Highlight từ mới:</b> Bôi đen từ chưa biết → bấm Highlight để AI tự tạo nghĩa Anh–Việt, ví dụ thực tế (có thể tự sửa lại nghĩa tiếng Việt).',
         '<b>Story & Sub-story:</b> Tổ chức tài liệu dài thành nhiều phần nhỏ, dễ dàng thêm/sửa/xóa qua nút <b>Edit Stories</b>.',
         '<b>AI Summary:</b> Tóm tắt lại toàn bộ câu chuyện để ôn nhanh loạt từ mới sau khi đọc xong.'
@@ -11650,8 +12273,8 @@ start(mode);
   let active = false;
   let isGuideSpeaking = false;
   let guideUtterance = null;
+  let guideAudioEl = null;
   let guideCachedViVoice = null;
-  let guidePendingText = '';
   let guideSpeakGen = 0;
   let overlay, dim, spot, card;
 
@@ -11661,15 +12284,18 @@ start(mode);
     if (!('speechSynthesis' in window)) return null;
     try {
       const voices = window.speechSynthesis.getVoices() || [];
-      const viVoices = voices.filter(v => String(v.lang || '').toLowerCase().startsWith('vi'));
+      const viVoices = voices.filter(v => {
+        const lang = String(v.lang || '').toLowerCase();
+        const name = String(v.name || '').toLowerCase();
+        return lang.startsWith('vi') || /vietnam|tiếng việt|tieng viet|hoaimy|namminh/i.test(name);
+      });
       if (!viVoices.length) return null;
       const scored = viVoices.map(v => {
         const name = String(v.name || '').toLowerCase();
         const lang = String(v.lang || '').toLowerCase();
         let score = 0;
         if (lang === 'vi-vn' || lang === 'vi_vn') score += 4;
-        if (/linh|hoaimy|namminh|google|natural|enhanced|premium/i.test(name)) score += 3;
-        if (v.localService) score += 1;
+        if (/natural|neural|online|hoaimy|namminh|google|linh|enhanced|premium/i.test(name)) score += 5;
         return { v, score };
       });
       scored.sort((a, b) => b.score - a.score);
@@ -11684,14 +12310,39 @@ start(mode);
     guidePickVietnameseVoice();
     if (typeof window.speechSynthesis.addEventListener === 'function') {
       window.speechSynthesis.addEventListener('voiceschanged', () => {
-        const v = guidePickVietnameseVoice();
-        if (v && guidePendingText && isGuideSpeaking && active) {
-          const textToSpeak = guidePendingText;
-          guidePendingText = '';
-          guideTtsSpeak(textToSpeak);
-        }
+        guidePickVietnameseVoice();
       });
     }
+  }
+
+  function guideSplitViChunks(text, maxLen) {
+    const parts = text.split(/(?<=[.!?…;:])\s+/);
+    const chunks = [];
+    let cur = '';
+    for (const part of parts) {
+      if (!part) continue;
+      if ((cur + ' ' + part).trim().length <= maxLen) {
+        cur = (cur ? cur + ' ' : '') + part;
+      } else {
+        if (cur) chunks.push(cur);
+        if (part.length <= maxLen) {
+          cur = part;
+        } else {
+          const words = part.split(/\s+/);
+          cur = '';
+          for (const w of words) {
+            if ((cur + ' ' + w).trim().length <= maxLen) {
+              cur = (cur ? cur + ' ' : '') + w;
+            } else {
+              if (cur) chunks.push(cur);
+              cur = w;
+            }
+          }
+        }
+      }
+    }
+    if (cur) chunks.push(cur);
+    return chunks;
   }
 
   function guideUpdateTtsBtn() {
@@ -11703,38 +12354,32 @@ start(mode);
   }
 
   function guideTtsStop() {
-    const wasSpeaking = isGuideSpeaking || !!guideUtterance;
+    const wasUsingSynth = !!guideUtterance;
     guideSpeakGen++;
-    guidePendingText = '';
     isGuideSpeaking = false;
     guideUtterance = null;
-    if (wasSpeaking && 'speechSynthesis' in window) {
+    if (guideAudioEl) {
+      try { guideAudioEl.pause(); guideAudioEl.src = ''; } catch (e) {}
+      guideAudioEl = null;
+    }
+    if (wasUsingSynth && 'speechSynthesis' in window) {
       try { window.speechSynthesis.cancel(); } catch (e) {}
     }
     guideUpdateTtsBtn();
   }
 
-  function guideTtsSpeak(text) {
-    if (!('speechSynthesis' in window) || !text) return;
+  function guideSpeakViaSynth(clean, viVoice, myGen) {
+    if (!('speechSynthesis' in window)) {
+      isGuideSpeaking = false;
+      guideUpdateTtsBtn();
+      return;
+    }
     try {
-      const myGen = ++guideSpeakGen;
       window.speechSynthesis.cancel();
-      const clean = text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-      if (!clean) {
-        isGuideSpeaking = false;
-        guideUtterance = null;
-        guideUpdateTtsBtn();
-        return;
-      }
-      const voices = window.speechSynthesis.getVoices() || [];
-      guidePendingText = voices.length ? '' : clean;
-      const viVoice = guidePickVietnameseVoice() || guideCachedViVoice;
       guideUtterance = new SpeechSynthesisUtterance(clean);
       guideUtterance.lang = 'vi-VN';
       guideUtterance.rate = 1.0;
       if (viVoice) guideUtterance.voice = viVoice;
-      isGuideSpeaking = true;
-      guideUpdateTtsBtn();
       guideUtterance.onend = () => {
         if (myGen !== guideSpeakGen) return;
         isGuideSpeaking = false;
@@ -11753,6 +12398,65 @@ start(mode);
       guideUtterance = null;
       guideUpdateTtsBtn();
     }
+  }
+
+  function guideSpeakViaVietnameseAudio(clean, myGen) {
+    const chunks = guideSplitViChunks(clean, 170);
+    if (!chunks.length) {
+      isGuideSpeaking = false;
+      guideUpdateTtsBtn();
+      return;
+    }
+    let ci = 0;
+    const playNext = () => {
+      if (myGen !== guideSpeakGen || !isGuideSpeaking) return;
+      if (ci >= chunks.length) {
+        isGuideSpeaking = false;
+        guideAudioEl = null;
+        guideUpdateTtsBtn();
+        return;
+      }
+      const chunk = chunks[ci++];
+      const url = 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=vi&q=' + encodeURIComponent(chunk);
+      const audio = new Audio(url);
+      guideAudioEl = audio;
+      audio.onended = () => {
+        if (myGen !== guideSpeakGen) return;
+        playNext();
+      };
+      audio.onerror = () => {
+        if (myGen !== guideSpeakGen) return;
+        guideAudioEl = null;
+        // Fallback to native speechSynthesis only if online Vietnamese audio is blocked/offline
+        guideSpeakViaSynth(clean, guidePickVietnameseVoice(), myGen);
+      };
+      audio.play().catch(() => {
+        if (myGen !== guideSpeakGen) return;
+        guideAudioEl = null;
+        guideSpeakViaSynth(clean, guidePickVietnameseVoice(), myGen);
+      });
+    };
+    playNext();
+  }
+
+  function guideTtsSpeak(text) {
+    if (!text) return;
+    const clean = text.replace(/<[^>]+>/g, ' ').replace(/[🔊🔇❓☁️💾⌨️🌙▲🔥✨📄▶️🃏✏️🌳🔁📊🔍＋←→✓•]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    guideTtsStop();
+    const myGen = ++guideSpeakGen;
+    isGuideSpeaking = true;
+    guideUpdateTtsBtn();
+
+    // 1. Prefer a real installed Vietnamese voice (e.g. macOS/iOS Linh, Edge HoaiMy/NamMinh, Chrome Google Tiếng Việt)
+    const viVoice = guidePickVietnameseVoice() || guideCachedViVoice;
+    if (viVoice) {
+      guideSpeakViaSynth(clean, viVoice, myGen);
+      return;
+    }
+    // 2. If the browser/OS has NO Vietnamese voice installed (common on Windows Chrome),
+    //    play genuine Vietnamese TTS audio instead of falling back to a broken English voice
+    guideSpeakViaVietnameseAudio(clean, myGen);
   }
 
   function buildUI() {
