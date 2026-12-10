@@ -1688,6 +1688,30 @@ body.ui-collapsed .inspector-card { max-height: calc(100dvh - 60px) !important; 
   transform: translateY(-1px);
   box-shadow: var(--shadow-md);
 }
+.auth-guide-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 42px;
+  padding: 0 18px;
+  border-radius: 12px;
+  border: 1.5px solid var(--line);
+  background: var(--bg-subtle);
+  color: var(--fg);
+  font: 700 14px var(--body);
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease, color .15s ease, transform .15s ease;
+}
+.auth-guide-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  transform: translateY(-1px);
+}
+.auth-guide-btn svg { color: var(--accent); flex: none; }
 
 .auth-loading {
   display: inline-flex;
@@ -1800,6 +1824,16 @@ body.ui-collapsed .inspector-card { max-height: calc(100dvh - 60px) !important; 
   border-color: var(--bad);
   background: var(--bad-soft);
   color: var(--bad);
+}
+/* Admin-Only UI Visibility (huenguyen6111999@gmail.com) */
+body:not(.is-admin) #cloudSyncOpenBtn,
+body:not(.is-admin) #backupBtn,
+body:not(.is-admin) #footerBackup,
+body:not(.is-admin) .aisum-gear-btn,
+body:not(.is-admin) #gsGemDetails,
+body:not(.is-admin) #gsOpenKeyLink,
+body:not(.is-admin) #aisumOpenKeyFromErr {
+  display: none !important;
 }
 @media (max-width: 600px) {
   .auth-card { padding: 26px 20px 22px; border-radius: 20px; }
@@ -2453,6 +2487,13 @@ body.ui-collapsed .inspector-card { max-height: calc(100dvh - 60px) !important; 
         </button>
       </div>
 
+      <a class="auth-guide-btn" id="authGuideVideoBtn" href="https://youtu.be/WhpPbly2NU8?si=RGQXc04HruXokiUw" target="_blank" rel="noopener noreferrer">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.4 31.4 0 0 0 0 12a31.4 31.4 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.4 31.4 0 0 0 24 12a31.4 31.4 0 0 0-.5-5.8zM9.6 15.6V8.4l6.3 3.6-6.3 3.6z"/>
+        </svg>
+        <span>Hướng dẫn sử dụng</span>
+      </a>
+
       <div class="cmsg" id="profileStatus" role="status"></div>
     </div>
   </div>
@@ -2500,6 +2541,13 @@ window.getUserDbUrl = getUserDbUrl;
 window.LEGACY_MIGRATION_MAP = LEGACY_MIGRATION_MAP;
 
 window.__CURRENT_AUTH_USER = null;
+const ADMIN_EMAIL = 'huenguyen6111999@gmail.com';
+const isAdminUser = () => String(window.__CURRENT_AUTH_USER?.email || '').trim().toLowerCase() === ADMIN_EMAIL;
+const syncAdminBodyClass = () => {
+  if (document.body) document.body.classList.toggle('is-admin', isAdminUser());
+};
+window.isAdminUser = isAdminUser;
+window.__syncAdminBodyClass = syncAdminBodyClass;
 window.__getAuthIdToken = async (forceRefresh) => {
   try {
     const u = window.__CURRENT_AUTH_USER;
@@ -7592,6 +7640,7 @@ function Library(){
 
   const cloudOpenBtn = $('#cloudSyncOpenBtn');
   const openSyncModal = (focusCloud) => {
+    if (!isAdminUser()) return;
     setStatus('', true);
     if(resetConfirm) resetConfirm.hidden = true;
     const c = loadCfg();
@@ -9188,6 +9237,7 @@ If pronunciation is accurate (>=90%), return [] for issues.`;
 
     window.__CURRENT_AUTH_USER = null;
     ACTIVE_PROFILE_ID = '';
+    syncAdminBodyClass();
 
     STORIES.length = 0;
     MYCARDS.length = 0;
@@ -9302,6 +9352,7 @@ If pronunciation is accurate (>=90%), return [] for issues.`;
         if(user && user.uid){
           window.__CURRENT_AUTH_USER = user;
           ACTIVE_PROFILE_ID = user.uid;
+          syncAdminBodyClass();
           setSt('Loading your workspace…', true);
           googleBtn.hidden = true;
 
@@ -9335,6 +9386,7 @@ If pronunciation is accurate (>=90%), return [] for issues.`;
           if(ACTIVE_PROFILE_ID || window.__CURRENT_AUTH_USER){
             clearUserSessionState();
           }
+          syncAdminBodyClass();
           if(isInAppBrowser && iabBox){
             googleBtn.hidden = true;
             iabBox.hidden = false;
@@ -9390,6 +9442,7 @@ If pronunciation is accurate (>=90%), return [] for issues.`;
     });
   };
 
+  syncAdminBodyClass();
   renderProfilePill();
   modal.hidden = false;
   initFirebaseAuthInstance();
@@ -10703,6 +10756,7 @@ start(mode);
   };
 
   const openKeyModal = (onSaved) => {
+    if (typeof window.isAdminUser === 'function' && !window.isAdminUser()) return;
     if (!keyModalEl) {
       keyModalEl = document.createElement('div');
       keyModalEl.className = 'aisum-modal-backdrop';
@@ -11285,7 +11339,7 @@ start(mode);
   }
 })();
 </script>
-  <!-- ================= VOCABSTORIES INTERACTIVE TOUR MODULE ================= -->
+<!-- ================= VOCABSTORIES INTERACTIVE TOUR MODULE ================= -->
 <style data-module="vs-tour">
 .vstour-overlay {
   position: fixed;
@@ -11395,6 +11449,28 @@ start(mode);
   gap: 4px;
 }
 .vstour-tips b { color: var(--fg, #2D1B18); }
+.vstour-video-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 14px;
+  border-radius: 12px;
+  border: 1.5px solid var(--line, #E8D2D9);
+  background: var(--bg-subtle, #F6ECEF);
+  color: var(--accent, #BE185D);
+  font: 700 13.5px var(--body, system-ui, sans-serif);
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease, transform .15s ease;
+}
+.vstour-video-btn:hover {
+  border-color: var(--accent, #BE185D);
+  background: var(--accent-soft, #FCE7F3);
+  transform: translateY(-1px);
+}
+.vstour-video-btn svg { flex: none; }
 .vstour-prog {
   height: 5px;
   border-radius: 999px;
@@ -11572,28 +11648,110 @@ start(mode);
 
   let idx = 0;
   let active = false;
-  let ttsEnabled = false;
+  let isGuideSpeaking = false;
+  let guideUtterance = null;
+  let guideCachedViVoice = null;
+  let guidePendingText = '';
+  let guideSpeakGen = 0;
   let overlay, dim, spot, card;
 
-  function speakText(text) {
-    if (!('speechSynthesis' in window)) return;
+  // Strictly isolated Vietnamese TTS helper for the 11-step Walkthrough Guide
+  // (zero shared state or DOM bindings with English vocabulary TTS #accSel / #rateSel)
+  function guidePickVietnameseVoice() {
+    if (!('speechSynthesis' in window)) return null;
     try {
-      window.speechSynthesis.cancel();
-      if (!ttsEnabled || !text) return;
-      const clean = text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-      const u = new SpeechSynthesisUtterance(clean);
-      u.lang = 'vi-VN';
-      u.rate = 1.02;
-      const voices = window.speechSynthesis.getVoices();
-      const viVoice = voices.find(v => /^vi/i.test(v.lang));
-      if (viVoice) u.voice = viVoice;
-      window.speechSynthesis.speak(u);
-    } catch (e) {}
+      const voices = window.speechSynthesis.getVoices() || [];
+      const viVoices = voices.filter(v => String(v.lang || '').toLowerCase().startsWith('vi'));
+      if (!viVoices.length) return null;
+      const scored = viVoices.map(v => {
+        const name = String(v.name || '').toLowerCase();
+        const lang = String(v.lang || '').toLowerCase();
+        let score = 0;
+        if (lang === 'vi-vn' || lang === 'vi_vn') score += 4;
+        if (/linh|hoaimy|namminh|google|natural|enhanced|premium/i.test(name)) score += 3;
+        if (v.localService) score += 1;
+        return { v, score };
+      });
+      scored.sort((a, b) => b.score - a.score);
+      guideCachedViVoice = scored[0].v;
+      return guideCachedViVoice;
+    } catch (e) {
+      return null;
+    }
   }
 
-  function stopSpeech() {
-    if ('speechSynthesis' in window) {
+  if ('speechSynthesis' in window) {
+    guidePickVietnameseVoice();
+    if (typeof window.speechSynthesis.addEventListener === 'function') {
+      window.speechSynthesis.addEventListener('voiceschanged', () => {
+        const v = guidePickVietnameseVoice();
+        if (v && guidePendingText && isGuideSpeaking && active) {
+          const textToSpeak = guidePendingText;
+          guidePendingText = '';
+          guideTtsSpeak(textToSpeak);
+        }
+      });
+    }
+  }
+
+  function guideUpdateTtsBtn() {
+    if (!card) return;
+    const btn = card.querySelector('#vsTourTtsBtn');
+    if (!btn) return;
+    btn.classList.toggle('on', isGuideSpeaking);
+    btn.textContent = isGuideSpeaking ? '🔊 Đang đọc' : '🔇 Đọc';
+  }
+
+  function guideTtsStop() {
+    const wasSpeaking = isGuideSpeaking || !!guideUtterance;
+    guideSpeakGen++;
+    guidePendingText = '';
+    isGuideSpeaking = false;
+    guideUtterance = null;
+    if (wasSpeaking && 'speechSynthesis' in window) {
       try { window.speechSynthesis.cancel(); } catch (e) {}
+    }
+    guideUpdateTtsBtn();
+  }
+
+  function guideTtsSpeak(text) {
+    if (!('speechSynthesis' in window) || !text) return;
+    try {
+      const myGen = ++guideSpeakGen;
+      window.speechSynthesis.cancel();
+      const clean = text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!clean) {
+        isGuideSpeaking = false;
+        guideUtterance = null;
+        guideUpdateTtsBtn();
+        return;
+      }
+      const voices = window.speechSynthesis.getVoices() || [];
+      guidePendingText = voices.length ? '' : clean;
+      const viVoice = guidePickVietnameseVoice() || guideCachedViVoice;
+      guideUtterance = new SpeechSynthesisUtterance(clean);
+      guideUtterance.lang = 'vi-VN';
+      guideUtterance.rate = 1.0;
+      if (viVoice) guideUtterance.voice = viVoice;
+      isGuideSpeaking = true;
+      guideUpdateTtsBtn();
+      guideUtterance.onend = () => {
+        if (myGen !== guideSpeakGen) return;
+        isGuideSpeaking = false;
+        guideUtterance = null;
+        guideUpdateTtsBtn();
+      };
+      guideUtterance.onerror = () => {
+        if (myGen !== guideSpeakGen) return;
+        isGuideSpeaking = false;
+        guideUtterance = null;
+        guideUpdateTtsBtn();
+      };
+      window.speechSynthesis.speak(guideUtterance);
+    } catch (e) {
+      isGuideSpeaking = false;
+      guideUtterance = null;
+      guideUpdateTtsBtn();
     }
   }
 
@@ -11675,6 +11833,7 @@ start(mode);
   }
 
   function renderStep() {
+    guideTtsStop();
     const step = STEPS[idx];
     if (!step) return closeTour();
 
@@ -11699,15 +11858,19 @@ start(mode);
       '<div class="vstour-top">' +
         '<span class="vstour-step-pill">Bước ' + (idx + 1) + ' / ' + STEPS.length + '</span>' +
         '<div class="vstour-top-actions">' +
-          '<button type="button" class="vstour-tts-btn' + (ttsEnabled ? ' on' : '') + '" id="vsTourTtsBtn" title="Bật/tắt giọng đọc hướng dẫn">' +
-            (ttsEnabled ? '🔊 Đang đọc' : '🔇 Đọc') +
-          '</button>' +
+          '<button type="button" class="vstour-tts-btn" id="vsTourTtsBtn" title="Bật/tắt giọng đọc hướng dẫn">🔇 Đọc</button>' +
           '<button type="button" class="vstour-close" id="vsTourCloseBtn" aria-label="Đóng hướng dẫn">×</button>' +
         '</div>' +
       '</div>' +
       '<h3 class="vstour-title">' + step.title + '</h3>' +
       '<p class="vstour-desc">' + step.desc + '</p>' +
       tipsHtml +
+      '<a class="vstour-video-btn" href="https://youtu.be/WhpPbly2NU8?si=RGQXc04HruXokiUw" target="_blank" rel="noopener noreferrer">' +
+        '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' +
+          '<path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.4 31.4 0 0 0 0 12a31.4 31.4 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.4 31.4 0 0 0 24 12a31.4 31.4 0 0 0-.5-5.8zM9.6 15.6V8.4l6.3 3.6-6.3 3.6z"/>' +
+        '</svg>' +
+        '<span>Xem video hướng dẫn trên YouTube</span>' +
+      '</a>' +
       '<div class="vstour-prog"><i style="width:' + pct + '%"></i></div>' +
       '<div class="vstour-foot">' +
         '<button type="button" class="vstour-btn ghost" id="vsTourSkipBtn">Bỏ qua</button>' +
@@ -11719,26 +11882,22 @@ start(mode);
 
     card.querySelector('#vsTourCloseBtn').addEventListener('click', closeTour);
     card.querySelector('#vsTourSkipBtn').addEventListener('click', closeTour);
-    card.querySelector('#vsTourPrevBtn').addEventListener('click', () => { if (idx > 0) { idx--; renderStep(); } });
+    card.querySelector('#vsTourPrevBtn').addEventListener('click', () => {
+      if (idx > 0) { guideTtsStop(); idx--; renderStep(); }
+    });
     card.querySelector('#vsTourNextBtn').addEventListener('click', () => {
+      guideTtsStop();
       if (idx < STEPS.length - 1) { idx++; renderStep(); } else { closeTour(); }
     });
     card.querySelector('#vsTourTtsBtn').addEventListener('click', () => {
-      ttsEnabled = !ttsEnabled;
-      const btn = card.querySelector('#vsTourTtsBtn');
-      btn.classList.toggle('on', ttsEnabled);
-      btn.textContent = ttsEnabled ? '🔊 Đang đọc' : '🔇 Đọc';
-      if (ttsEnabled) {
-        speakText(step.title + '. ' + step.desc + ' ' + (step.tips || []).join('. '));
+      if (isGuideSpeaking) {
+        guideTtsStop();
       } else {
-        stopSpeech();
+        guideTtsSpeak(step.title + '. ' + step.desc + ' ' + (step.tips || []).join('. '));
       }
     });
 
     positionStep(step);
-    if (ttsEnabled) {
-      speakText(step.title + '. ' + step.desc + ' ' + (step.tips || []).join('. '));
-    }
   }
 
   function startTour() {
@@ -11751,7 +11910,7 @@ start(mode);
 
   function closeTour() {
     active = false;
-    stopSpeech();
+    guideTtsStop();
     if (overlay) overlay.hidden = true;
   }
 
@@ -11775,8 +11934,8 @@ start(mode);
   document.addEventListener('keydown', (e) => {
     if (!active) return;
     if (e.key === 'Escape') { e.preventDefault(); closeTour(); }
-    else if (e.key === 'ArrowRight') { e.preventDefault(); if (idx < STEPS.length - 1) { idx++; renderStep(); } else { closeTour(); } }
-    else if (e.key === 'ArrowLeft') { e.preventDefault(); if (idx > 0) { idx--; renderStep(); } }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); guideTtsStop(); if (idx < STEPS.length - 1) { idx++; renderStep(); } else { closeTour(); } }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); if (idx > 0) { guideTtsStop(); idx--; renderStep(); } }
   });
 
   if (document.readyState === 'loading') {
