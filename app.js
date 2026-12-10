@@ -3367,16 +3367,32 @@ function Cards(p){
       if(order==='noimg'){ order='story'; store.set('cardOrder',order); }
       imgState.set(target.id, { status: 'loading' });
       draw();
-      const mStart=$('#imgGenMsg');
-      if(mStart){ mStart.className='cmsg ok'; mStart.textContent=`Finding free pictures for “${target.w}”…`; }
+      const say2=(cls,txt)=>{ const m=$('#imgGenMsg'); if(m){ m.className='cmsg '+cls; m.textContent=txt; } };
       try{
-        const r=window.__pickFreeImage?await window.__pickFreeImage(target):{picked:true,ver:await window.__genWordSvg(target, true, false, true)};
-        imgState.delete(target.id);
-        draw();
-        const m2=$('#imgGenMsg');
-        if(m2){
-          m2.className='cmsg ok';
-          m2.textContent=r.cancelled?'No picture chosen.':`Picture saved for “${target.w}”.`;
+        const hasSaved=window.__cardHasSavedImage?await window.__cardHasSavedImage(target):false;
+        let wantArt=!hasSaved;           // 1st click: draw the meaning-based art (SVG)
+        let note='';
+        for(let guard=0; guard<4; guard++){
+          if(wantArt){
+            say2('ok',`Drawing an illustration for “${target.w}”…`);
+            try{
+              const ver=await window.__genWordSvg(target, true, false, hasSaved);
+              imgState.delete(target.id); draw();
+              say2('ok',`Illustration created for “${target.w}”${ver>1?' (v'+ver+')':''}. Click again to choose from free photos.`);
+              return;
+            }catch(e){
+              // AI busy / no key: fall through to the photo picker so the learner still gets a picture
+              note=((e&&e.message)||'Could not draw the illustration')+' Choose a photo instead.';
+              wantArt=false;
+            }
+          }
+          say2('ok',note||`Finding free pictures for “${target.w}”…`);
+          imgState.delete(target.id); draw();
+          const r=await window.__pickFreeImage(target);
+          if(r&&r.art){ imgState.set(target.id,{status:'loading'}); draw(); wantArt=true; note=''; continue; }
+          imgState.delete(target.id); draw();
+          say2('ok', r&&r.cancelled?'No picture chosen.':`Picture saved for “${target.w}”.`);
+          return;
         }
       }catch(e){
         const errMsg=(e&&e.message)||'Could not generate image right now.';
@@ -7002,47 +7018,84 @@ Strict visual accuracy rules:
 6. No external URLs, no <script>, no <image>, no Base64 data.`;
 
       const temp=(prevScene || attempt>0)?0.85:0.45;
-      let raw='';
-      let lastErr='Gemini API key is not available. Please sign in or check settings.';
-      if(gKey){
+      const race=ctrl||new AbortController();
+      // Gemini and Groq run IN PARALLEL; the first valid illustration wins (no more waiting for 503s one by one)
+      const toSvg=(rawTxt)=>{
+        try{
+          const parsed=JSON.parse(String(rawTxt||'').replace(/^```json\s*|```$/gi,'').trim());
+          const code=sanitizeSvgCode(parsed && parsed.svgCode, '0 0 240 140');
+          if(!code) return null;
+          return { type:'svg', scene:String(parsed.visualScene||'').trim().slice(0,220) || `Illustration for ${it.w}`, code };
+        }catch(e){ return null; }
+      };
+      const fetchTO=async(url, opts, ms)=>{
+        const c=new AbortController();
+        const timer=setTimeout(()=>c.abort(), ms);
+        const onAbort=()=>c.abort();
+        if(race.signal.aborted) c.abort(); else race.signal.addEventListener('abort', onAbort, {once:true});
+        try{ return await fetch(url, {...opts, signal:c.signal}); }
+        finally{ clearTimeout(timer); race.signal.removeEventListener('abort', onAbort); }
+      };
+      let lastErr='Image service is busy. Please retry.';
+      const geminiJob=async()=>{
+        if(!gKey) return null;
         const models=['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.1-flash-lite'];
-        lastErr='Image service is busy. Please retry.';
-        for(let mi=0; mi<models.length; mi++){
-          const mdl=models[mi];
-          const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${mdl}:generateContent?key=`+encodeURIComponent(gKey),{
-            method:'POST',
-            headers:{'Content-Type':'application/json'},
-            signal:ctrl?ctrl.signal:undefined,
-            body:JSON.stringify({
-              contents:[{parts:[{text:prompt}]}],
-              generationConfig:{responseMimeType:'application/json', temperature:temp}
-            })
-          });
-          if(r.ok){
-            const d=await r.json();
-            raw=(d&&d.candidates&&d.candidates[0]&&d.candidates[0].content&&d.candidates[0].content.parts&&d.candidates[0].content.parts[0]&&d.candidates[0].content.parts[0].text)||'';
-            if(raw) break;
-          }else{
-            let errTxt=`Image service error (${r.status}).`;
-            try{ const ej=await r.json(); if(ej&&ej.error&&ej.error.message) errTxt=ej.error.message.slice(0,140); }catch(e){}
-            lastErr=errTxt;
-            const isTransient = r.status===429 || r.status===503 || r.status===404 || r.status>=500 || /high demand|overload|unavailable|quota|not found/i.test(errTxt);
-            if(!isTransient) break;
-            if(mi < models.length - 1) await new Promise(res=>setTimeout(res, 400));
+        for(const mdl of models){
+          try{
+            const r=await fetchTO(`https://generativelanguage.googleapis.com/v1beta/models/${mdl}:generateContent?key=`+encodeURIComponent(gKey),{
+              method:'POST', headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({contents:[{parts:[{text:prompt}]}], generationConfig:{responseMimeType:'application/json', temperature:temp}})
+            }, 9000);
+            if(r.ok){
+              const d=await r.json();
+              const txt=d&&d.candidates&&d.candidates[0]&&d.candidates[0].content&&d.candidates[0].content.parts&&d.candidates[0].content.parts[0]&&d.candidates[0].content.parts[0].text;
+              const v=toSvg(txt); if(v) return v;
+            }else{
+              lastErr=`Image service error (${r.status}).`;
+              if(r.status===400||r.status===401||r.status===403) return null; // key/request problem: other models won't help
+            }
+          }catch(e){ if(race.signal.aborted) return null; }
+        }
+        return null;
+      };
+      const groqJob=async()=>{
+        let qKey='';
+        try{ qKey=(localStorage.getItem('dw_groq_key')||'').trim(); }catch(e){}
+        if(!qKey && typeof window.__ensureSharedGroqKey==='function'){
+          try{ qKey=(await window.__ensureSharedGroqKey(false)||'').trim(); }catch(e){}
+        }
+        if(!qKey) return null;
+        const sys='You output ONLY valid JSON with keys "visualScene" and "svgCode". Never include <text> or <tspan> in SVG.';
+        // Current Groq models (the old llama-3.x ones were shut down on 2026-08-16)
+        for(const mdl of ['openai/gpt-oss-120b','openai/gpt-oss-20b']){
+          for(const rich of [true,false]){
+            try{
+              const body={model:mdl, temperature:temp, max_tokens:4000, messages:[{role:'system',content:sys},{role:'user',content:prompt}]};
+              if(rich){ body.response_format={type:'json_object'}; body.reasoning_effort='low'; }
+              const r=await fetchTO('https://api.groq.com/openai/v1/chat/completions',{
+                method:'POST', headers:{'Content-Type':'application/json','Authorization':'Bearer '+qKey}, body:JSON.stringify(body)
+              }, 14000);
+              if(r.ok){
+                const gd=await r.json();
+                const v=toSvg(gd&&gd.choices&&gd.choices[0]&&gd.choices[0].message&&gd.choices[0].message.content);
+                if(v) return v;
+                break; // got an answer but unusable: try next model
+              }
+              if(r.status!==400) break; // only retry "bad request" without the optional params
+            }catch(e){ if(race.signal.aborted) return null; break; }
           }
         }
-      }
-      // Automatic fallback to Groq if Gemini had no key or failed
-      if(!raw){
-        const groqRaw=await tryGroqSvg(prompt, temp, ctrl?ctrl.signal:undefined);
-        if(groqRaw) raw=groqRaw;
-      }
-      if(!raw) throw new Error(lastErr);
-      const parsed=JSON.parse(String(raw).replace(/^```json\s*|```$/gi,'').trim());
-      const scene=String(parsed && parsed.visualScene || '').trim().slice(0, 220);
-      const code=sanitizeSvgCode(parsed && parsed.svgCode, '0 0 240 140');
-      if(!code) throw new Error('Generated illustration was invalid. Please retry.');
-      return { type: 'svg', scene: scene || `Illustration for ${it.w}`, code };
+        return null;
+      };
+      const first=await new Promise(resolve=>{
+        let pending=2, done=false;
+        const fin=(v)=>{ if(done) return; if(v){ done=true; resolve(v); } else if(--pending===0){ done=true; resolve(null); } };
+        geminiJob().then(fin).catch(()=>fin(null));
+        groqJob().then(fin).catch(()=>fin(null));
+      });
+      race.abort(); // stop whichever job is still running
+      if(!first) throw new Error(lastErr);
+      return first;
     }catch(e){
       if(e && e.name==='AbortError') throw new Error('Image generation timed out. Please retry.');
       throw (e instanceof Error ? e : new Error('Could not generate image right now.'));
@@ -7101,7 +7154,7 @@ Strict visual accuracy rules:
     const prevScene=(existing && typeof existing==='object' && typeof existing.scene==='string') ? existing.scene.trim() : '';
     const attempt=(prev===0 && !!existing && forceNew) ? 1 : prev;
     genCount.set(it.id, attempt+1);
-    const visual=await findFreeImage(it, attempt);
+    const visual=await tryGeminiSvg(it, attempt, forceNew ? prevScene : '');
     await saveCardImageIncremental(it.id, visual);
     it.noImg=false;
     clearNoImg(it.id);
@@ -7165,6 +7218,7 @@ Strict visual accuracy rules:
           </div>
           <div id="pickMsg" style="font-size:12px;min-height:16px;margin-top:8px"></div>
           <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px">
+            <button type="button" class="btn ghost" data-art>🎨 New art drawing</button>
             ${list.length>PER?'<button type="button" class="btn ghost" data-more>🔄 More pictures</button>':''}
             <button type="button" class="btn ghost" data-cancel>Cancel</button></div>`;
         box.querySelectorAll('[data-pick]').forEach(b=>b.onclick=async()=>{
@@ -7185,10 +7239,23 @@ Strict visual accuracy rules:
         });
         const more=box.querySelector('[data-more]'); if(more) more.onclick=()=>{ page++; render(); };
         const cn=box.querySelector('[data-cancel]'); if(cn) cn.onclick=()=>close({cancelled:true});
+        const ar=box.querySelector('[data-art]'); if(ar) ar.onclick=()=>close({art:true});
       };
       render();
       document.body.appendChild(ov);
     });
+  };
+
+  // True if this card already has ANY saved picture (memory, IndexedDB or legacy SVG)
+  window.__cardHasSavedImage=async(it)=>{
+    if(!it) return false;
+    if(window.__getCardImageSync && window.__getCardImageSync(it)) return true;
+    try{
+      const mk=memKey(getImgUid(), it.id);
+      const cached=await idbGet(mk);
+      if(isValidVisualEntry(cached)){ CARD_IMG_MEM.set(mk, cached); return true; }
+    }catch(e){}
+    return false;
   };
 
   const hasFlashCardArt=async(it)=>{
