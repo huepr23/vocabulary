@@ -2427,7 +2427,7 @@ body.ui-collapsed .inspector-card { max-height: calc(100dvh - 60px) !important; 
 // ---------- Firebase Authentication Config & Centralized User Path Abstraction ----------
 const firebaseConfig = {
   apiKey: "AIzaSyBvQYmpcC-CvDAguMcMArnvVBNW0d_PnkQ",
-  authDomain: "vocabstories-a46c2.firebaseapp.com",
+  authDomain: (location.hostname === "localhost" || location.hostname === "127.0.0.1") ? "vocabstories-a46c2.firebaseapp.com" : "vocabularystories.vercel.app",
   databaseURL: "https://vocabstories-a46c2-default-rtdb.asia-southeast1.firebasedatabase.app",
   projectId: "vocabstories-a46c2",
   storageBucket: "vocabstories-a46c2.firebasestorage.app",
@@ -11211,5 +11211,507 @@ start(mode);
   }
 })();
 </script>
+  <!-- ================= VOCABSTORIES INTERACTIVE TOUR MODULE ================= -->
+<style data-module="vs-tour">
+.vstour-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9800;
+  pointer-events: auto;
+}
+.vstour-overlay[hidden] { display: none !important; }
+.vstour-dim {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 10, 12, 0.58);
+  transition: opacity 0.2s ease;
+}
+.vstour-spot {
+  position: fixed;
+  z-index: 9801;
+  border-radius: 12px;
+  box-shadow: 0 0 0 3px var(--accent, #BE185D), 0 0 0 9999px rgba(15, 10, 12, 0.62);
+  pointer-events: none;
+  transition: top 0.26s ease, left 0.26s ease, width 0.26s ease, height 0.26s ease, opacity 0.2s ease;
+}
+.vstour-card {
+  position: fixed;
+  z-index: 9802;
+  width: min(390px, calc(100vw - 24px));
+  background: var(--surface, #FFFFFF);
+  color: var(--fg, #2D1B18);
+  border: 1.5px solid var(--accent, #BE185D);
+  border-radius: 18px;
+  padding: 18px 20px 16px;
+  box-shadow: 0 18px 46px rgba(15, 10, 12, 0.32);
+  display: grid;
+  gap: 10px;
+  transition: top 0.25s ease, left 0.25s ease;
+}
+.vstour-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.vstour-step-pill {
+  font: 800 11.5px var(--body, system-ui, sans-serif);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft, #FCE7F3);
+  color: var(--accent, #BE185D);
+}
+.vstour-top-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.vstour-tts-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line, #E8D2D9);
+  background: var(--bg, #FCF7F8);
+  color: var(--fg, #2D1B18);
+  font: 700 12px var(--body, system-ui, sans-serif);
+  cursor: pointer;
+}
+.vstour-tts-btn.on {
+  border-color: var(--accent, #BE185D);
+  background: var(--accent-soft, #FCE7F3);
+  color: var(--accent, #BE185D);
+}
+.vstour-close {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--sunk, #F5E6EB);
+  color: var(--fg, #2D1B18);
+  font: 700 18px/1 var(--body, system-ui, sans-serif);
+  cursor: pointer;
+}
+.vstour-title {
+  margin: 0;
+  font-family: var(--display, system-ui, sans-serif);
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+.vstour-desc {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--fg, #2D1B18);
+}
+.vstour-tips {
+  margin: 0;
+  padding: 9px 12px 9px 26px;
+  border-radius: 12px;
+  background: var(--bg-subtle, #F6ECEF);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted, #765B56);
+  display: grid;
+  gap: 4px;
+}
+.vstour-tips b { color: var(--fg, #2D1B18); }
+.vstour-prog {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--sunk, #F5E6EB);
+  overflow: hidden;
+}
+.vstour-prog i {
+  display: block;
+  height: 100%;
+  background: var(--accent, #BE185D);
+  transition: width 0.25s ease;
+}
+.vstour-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+.vstour-foot-right {
+  display: inline-flex;
+  gap: 6px;
+}
+.vstour-btn {
+  font: 700 13.5px var(--body, system-ui, sans-serif);
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1.5px solid var(--accent, #BE185D);
+  background: var(--accent, #BE185D);
+  color: var(--accent-fg, #FFFFFF);
+  cursor: pointer;
+}
+.vstour-btn:hover:not(:disabled) {
+  background: var(--accent-hover, #9D174D);
+  border-color: var(--accent-hover, #9D174D);
+}
+.vstour-btn.ghost {
+  background: transparent;
+  color: var(--accent, #BE185D);
+  border-color: var(--line, #E8D2D9);
+}
+.vstour-btn.ghost:hover:not(:disabled) {
+  background: var(--accent-soft, #FCE7F3);
+  border-color: var(--accent, #BE185D);
+}
+.vstour-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+@media (max-width: 1180px) {
+  #vsTourLaunchBtn .btn-lbl { display: none; }
+}
+@media (max-width: 640px) {
+  .vstour-card {
+    padding: 15px 15px 14px;
+    border-radius: 16px;
+  }
+  .vstour-title { font-size: 16.5px; }
+  .vstour-desc { font-size: 13.5px; }
+}
+</style>
+
+<script data-module="vs-tour">
+(function () {
+  const STEPS = [
+    {
+      selector: '#brandHome',
+      mode: 'home',
+      title: 'Chào mừng đến với VocabStories!',
+      desc: 'Không gian học từ vựng tiếng Anh tương tác ngay trên chính những tài liệu bạn yêu thích. Hãy cùng đi qua nhanh toàn bộ tính năng của ứng dụng trong khoảng 1 phút nhé!',
+      tips: [
+        'Bấm nút <b>🔊 Đọc</b> ở góc trên thẻ này nếu bạn muốn nghe thuyết minh tiếng Việt tự động.',
+        'Bạn có thể dùng phím mũi tên <b>← / →</b> để chuyển bước hoặc <b>Esc</b> để đóng bất cứ lúc nào.'
+      ]
+    },
+    {
+      selector: 'nav.modes button[data-mode="home"]',
+      mode: 'home',
+      title: '1. Thư viện bài đọc (Library)',
+      desc: 'Nơi hiển thị toàn bộ các bài đọc (Stories) và tổng số từ vựng bạn đã chinh phục. Bạn có thể lọc theo chủ đề, xem tiến độ từng bài và mở nhanh sang chế độ Đọc hoặc Flashcards.',
+      tips: [
+        'Mọi tiến độ học đều được lưu tự động theo tài khoản Google của bạn.'
+      ]
+    },
+    {
+      selector: 'nav.modes button[data-mode="read"]',
+      mode: 'read',
+      title: '2. Đọc hiểu, Highlight AI & AI Summary',
+      desc: 'Tải lên file Word (.docx) hoặc PDF bất kỳ để vừa đọc vừa tra từ ngay trên một màn hình.',
+      tips: [
+        '<b>Highlight từ mới:</b> Bôi đen từ chưa biết → bấm Highlight để AI tự tạo nghĩa Anh–Việt, ví dụ thực tế (có thể tự sửa lại nghĩa tiếng Việt).',
+        '<b>Story & Sub-story:</b> Tổ chức tài liệu dài thành nhiều phần nhỏ, dễ dàng thêm/sửa/xóa qua nút <b>Edit Stories</b>.',
+        '<b>AI Summary:</b> Tóm tắt lại toàn bộ câu chuyện để ôn nhanh loạt từ mới sau khi đọc xong.'
+      ]
+    },
+    {
+      selector: 'nav.modes button[data-mode="cards"]',
+      mode: 'cards',
+      title: '3. Flashcards & Quy tắc 30 lần lặp lại',
+      desc: 'Mọi từ bạn đã highlight sẽ tự động xuất hiện ở đây để bạn ghi nhớ sâu.',
+      tips: [
+        '<b>30 dấu tích:</b> Tích lũy đủ 30 lần ôn tập cho một từ để đánh dấu đã làm chủ hoàn toàn.',
+        '<b>Check Pronunciation:</b> Tự đọc lại từ và kiểm tra độ chính xác phát âm ngay lập tức.',
+        '<b>Tiện ích thẻ:</b> Tạo ảnh minh họa bằng AI, gõ lại từ để luyện chính tả, chọn giọng US/UK, chỉnh tốc độ đọc và ghép từ đồng nghĩa (<b>Map Synonym</b>).'
+      ]
+    },
+    {
+      selector: 'nav.modes button[data-mode="fill"]',
+      mode: 'fill',
+      title: '4. Luyện tập 5 chế độ (Practice)',
+      desc: 'Củng cố trí nhớ toàn diện qua 5 dạng bài tập đa dạng kèm hệ thống phím tắt thao tác cực nhanh.',
+      tips: [
+        '<b>Fill in the blank</b> (điền từ) & <b>Listen and Type</b> (nghe chép chính tả) có sẵn Hint và Show Answer.',
+        '<b>Give Sentences:</b> Tự đặt câu rồi bấm <b>Evaluate</b> để AI chấm điểm và <b>Correct Sentences</b> để sửa lỗi.',
+        '<b>Multiple Choice</b> (trắc nghiệm 4 đáp án) & <b>Match Pairs</b> (nối cặp từ – nghĩa).'
+      ]
+    },
+    {
+      selector: 'nav.modes button[data-mode="fam"]',
+      mode: 'fam',
+      title: '5. Gia đình từ (Word Family)',
+      desc: 'Lưu trữ trọn bộ các dạng Danh từ, Động từ, Tính từ, Trạng từ của một từ gốc để mở rộng vốn từ một cách có hệ thống.',
+      tips: [
+        'Ví dụ: lưu đầy đủ các dạng liên quan của một từ mới ngay sau khi gặp trong bài đọc.'
+      ]
+    },
+    {
+      selector: 'nav.modes button[data-mode="syn"]',
+      mode: 'syn',
+      title: '6. Nhóm từ đồng nghĩa (Synonyms)',
+      desc: 'Tổng hợp sẵn các nhóm từ đồng nghĩa thiết yếu cùng toàn bộ những cặp từ bạn đã tự liên kết từ mục Flashcards.',
+      tips: [
+        'Bạn có thể ẩn tất cả, mở tất cả hoặc bấm mở từng thẻ để tự kiểm tra phản xạ từ vựng.'
+      ]
+    },
+    {
+      selector: 'nav.modes button[data-mode="dash"]',
+      mode: 'dash',
+      title: '7. Bảng thống kê tiến độ (Dashboard)',
+      desc: 'Theo dõi chi tiết số lần ôn tập của từng từ trong mỗi bài đọc, kèm biểu đồ tổng hợp toàn bộ vốn từ đã học và cần ôn lại.',
+      tips: [
+        'Bấm vào từng ô thống kê để nhảy thẳng sang ôn tập đúng nhóm từ đó.'
+      ]
+    },
+    {
+      selector: 'nav.modes button[data-mode="search"]',
+      mode: 'search',
+      title: '8. Tra cứu nhanh (Search)',
+      desc: 'Cuốn từ điển mini cá nhân hóa giúp bạn tìm lại ngay bất kỳ từ nào đã học kèm nghĩa, ví dụ và hình ảnh minh họa.',
+      tips: [
+        'Mẹo nhanh: Nhấn phím <b>/</b> trên bàn phím bất cứ lúc nào để mở ô tìm kiếm.'
+      ]
+    },
+    {
+      selector: 'nav.modes button[data-mode="add"]',
+      mode: 'add',
+      title: '9. Thêm thẻ tự do với AI (New Card)',
+      desc: 'Bắt gặp một từ hay khi lướt web hay đọc tin tức? Nhập từ vào ô <b>Word or phrase</b> rồi bấm <b>Generate by AI</b>.',
+      tips: [
+        'AI sẽ tự động điền trọn bộ nghĩa tiếng Anh, tiếng Việt, phiên âm, ví dụ và hình ảnh để lưu ngay vào <b>My Cards</b>.'
+      ]
+    },
+    {
+      selector: '.header-utils',
+      mode: 'home',
+      title: '10. Tiện ích thông minh & Giữ chuỗi',
+      desc: 'Tối ưu trải nghiệm học hằng ngày với loạt công cụ ngay trên thanh tiêu đề:',
+      tips: [
+        '<b>☁️ Cloud Sync & 💾 Backup:</b> Đồng bộ dữ liệu nhiều thiết bị hoặc tải bản sao lưu.',
+        '<b>⌨️ Âm thanh gõ phím, 🌙 Sáng/Tối & ▲ Hide:</b> Tùy biến giao diện dịu mắt và ẩn thanh menu để mở rộng không gian học.',
+        '<b>🔥 Giữ chuỗi (Daily Streak):</b> Hoàn thành 10 thẻ từ mỗi ngày để thắp sáng ngọn lửa thành tích!'
+      ]
+    }
+  ];
+
+  let idx = 0;
+  let active = false;
+  let ttsEnabled = false;
+  let overlay, dim, spot, card;
+
+  function speakText(text) {
+    if (!('speechSynthesis' in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      if (!ttsEnabled || !text) return;
+      const clean = text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      const u = new SpeechSynthesisUtterance(clean);
+      u.lang = 'vi-VN';
+      u.rate = 1.02;
+      const voices = window.speechSynthesis.getVoices();
+      const viVoice = voices.find(v => /^vi/i.test(v.lang));
+      if (viVoice) u.voice = viVoice;
+      window.speechSynthesis.speak(u);
+    } catch (e) {}
+  }
+
+  function stopSpeech() {
+    if ('speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch (e) {}
+    }
+  }
+
+  function buildUI() {
+    if (overlay) return;
+    overlay = document.createElement('div');
+    overlay.className = 'vstour-overlay';
+    overlay.hidden = true;
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', 'Hướng dẫn sử dụng VocabStories');
+
+    dim = document.createElement('div');
+    dim.className = 'vstour-dim';
+    dim.addEventListener('click', closeTour);
+
+    spot = document.createElement('div');
+    spot.className = 'vstour-spot';
+
+    card = document.createElement('div');
+    card.className = 'vstour-card';
+
+    overlay.append(dim, spot, card);
+    document.body.appendChild(overlay);
+  }
+
+  function positionStep(step) {
+    const el = step.selector ? document.querySelector(step.selector) : null;
+    const isVisible = el && el.offsetWidth > 0 && el.offsetHeight > 0;
+
+    if (isVisible) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    }
+
+    const place = () => {
+      if (!active) return;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const cardRect = card.getBoundingClientRect();
+      const cw = cardRect.width || Math.min(390, vw - 24);
+      const ch = cardRect.height || 260;
+
+      if (isVisible) {
+        const r = el.getBoundingClientRect();
+        const pad = 6;
+        const top = Math.max(4, r.top - pad);
+        const left = Math.max(4, r.left - pad);
+        const width = Math.min(vw - left - 4, r.width + pad * 2);
+        const height = Math.min(vh - top - 4, r.height + pad * 2);
+
+        dim.style.opacity = '0';
+        spot.style.opacity = '1';
+        spot.style.top = top + 'px';
+        spot.style.left = left + 'px';
+        spot.style.width = width + 'px';
+        spot.style.height = height + 'px';
+
+        let cTop = r.bottom + 14;
+        if (cTop + ch > vh - 12) {
+          cTop = r.top - ch - 14;
+        }
+        if (cTop < 12) {
+          cTop = Math.max(12, Math.min(vh - ch - 12, (vh - ch) / 2));
+        }
+        let cLeft = r.left + r.width / 2 - cw / 2;
+        cLeft = Math.max(12, Math.min(vw - cw - 12, cLeft));
+
+        card.style.top = cTop + 'px';
+        card.style.left = cLeft + 'px';
+      } else {
+        dim.style.opacity = '1';
+        spot.style.opacity = '0';
+        card.style.top = Math.max(12, (vh - ch) / 2) + 'px';
+        card.style.left = Math.max(12, (vw - cw) / 2) + 'px';
+      }
+    };
+
+    requestAnimationFrame(() => setTimeout(place, 60));
+  }
+
+  function renderStep() {
+    const step = STEPS[idx];
+    if (!step) return closeTour();
+
+    if (document.body.classList.contains('ui-collapsed')) {
+      const expandBtn = document.getElementById('expandMenuBtn');
+      if (expandBtn) expandBtn.click();
+    }
+
+    if (step.mode) {
+      const tab = document.querySelector('nav.modes button[data-mode="' + step.mode + '"]');
+      if (tab && tab.getAttribute('aria-selected') !== 'true') {
+        tab.click();
+      }
+    }
+
+    const pct = Math.round(((idx + 1) / STEPS.length) * 100);
+    const tipsHtml = step.tips && step.tips.length
+      ? '<ul class="vstour-tips">' + step.tips.map(t => '<li>' + t + '</li>').join('') + '</ul>'
+      : '';
+
+    card.innerHTML =
+      '<div class="vstour-top">' +
+        '<span class="vstour-step-pill">Bước ' + (idx + 1) + ' / ' + STEPS.length + '</span>' +
+        '<div class="vstour-top-actions">' +
+          '<button type="button" class="vstour-tts-btn' + (ttsEnabled ? ' on' : '') + '" id="vsTourTtsBtn" title="Bật/tắt giọng đọc hướng dẫn">' +
+            (ttsEnabled ? '🔊 Đang đọc' : '🔇 Đọc') +
+          '</button>' +
+          '<button type="button" class="vstour-close" id="vsTourCloseBtn" aria-label="Đóng hướng dẫn">×</button>' +
+        '</div>' +
+      '</div>' +
+      '<h3 class="vstour-title">' + step.title + '</h3>' +
+      '<p class="vstour-desc">' + step.desc + '</p>' +
+      tipsHtml +
+      '<div class="vstour-prog"><i style="width:' + pct + '%"></i></div>' +
+      '<div class="vstour-foot">' +
+        '<button type="button" class="vstour-btn ghost" id="vsTourSkipBtn">Bỏ qua</button>' +
+        '<div class="vstour-foot-right">' +
+          '<button type="button" class="vstour-btn ghost" id="vsTourPrevBtn"' + (idx === 0 ? ' disabled' : '') + '>← Trước</button>' +
+          '<button type="button" class="vstour-btn" id="vsTourNextBtn">' + (idx === STEPS.length - 1 ? 'Hoàn thành ✓' : 'Tiếp theo →') + '</button>' +
+        '</div>' +
+      '</div>';
+
+    card.querySelector('#vsTourCloseBtn').addEventListener('click', closeTour);
+    card.querySelector('#vsTourSkipBtn').addEventListener('click', closeTour);
+    card.querySelector('#vsTourPrevBtn').addEventListener('click', () => { if (idx > 0) { idx--; renderStep(); } });
+    card.querySelector('#vsTourNextBtn').addEventListener('click', () => {
+      if (idx < STEPS.length - 1) { idx++; renderStep(); } else { closeTour(); }
+    });
+    card.querySelector('#vsTourTtsBtn').addEventListener('click', () => {
+      ttsEnabled = !ttsEnabled;
+      const btn = card.querySelector('#vsTourTtsBtn');
+      btn.classList.toggle('on', ttsEnabled);
+      btn.textContent = ttsEnabled ? '🔊 Đang đọc' : '🔇 Đọc';
+      if (ttsEnabled) {
+        speakText(step.title + '. ' + step.desc + ' ' + (step.tips || []).join('. '));
+      } else {
+        stopSpeech();
+      }
+    });
+
+    positionStep(step);
+    if (ttsEnabled) {
+      speakText(step.title + '. ' + step.desc + ' ' + (step.tips || []).join('. '));
+    }
+  }
+
+  function startTour() {
+    buildUI();
+    idx = 0;
+    active = true;
+    overlay.hidden = false;
+    renderStep();
+  }
+
+  function closeTour() {
+    active = false;
+    stopSpeech();
+    if (overlay) overlay.hidden = true;
+  }
+
+  function injectLauncher() {
+    const utils = document.querySelector('.header-utils');
+    if (!utils || document.getElementById('vsTourLaunchBtn')) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'vsTourLaunchBtn';
+    btn.className = 'icon-btn';
+    btn.title = 'Hướng dẫn sử dụng VocabStories';
+    btn.setAttribute('aria-label', 'Hướng dẫn sử dụng VocabStories');
+    btn.innerHTML = '❓ <span class="btn-lbl">Hướng dẫn</span>';
+    btn.addEventListener('click', startTour);
+    const collapseBtn = document.getElementById('collapseMenuBtn');
+    utils.insertBefore(btn, collapseBtn || null);
+  }
+
+  window.addEventListener('resize', () => { if (active) positionStep(STEPS[idx]); });
+  window.addEventListener('scroll', () => { if (active) positionStep(STEPS[idx]); }, { passive: true });
+  document.addEventListener('keydown', (e) => {
+    if (!active) return;
+    if (e.key === 'Escape') { e.preventDefault(); closeTour(); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); if (idx < STEPS.length - 1) { idx++; renderStep(); } else { closeTour(); } }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); if (idx > 0) { idx--; renderStep(); } }
+  });
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', injectLauncher);
+  } else {
+    injectLauncher();
+  }
+})();
+</script>
+<!-- ================= END INTERACTIVE TOUR MODULE ================= -->
 </body>
-</html>
+  </html>
