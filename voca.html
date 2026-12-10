@@ -666,6 +666,7 @@ select {
 }
 .artbox.sm { width: 180px; }
 .artbox svg { display: block; width: 100%; height: auto; }
+.artbox img.art-svg-img { display: block; width: 100%; aspect-ratio: 240 / 140; object-fit: cover; }
 .inspector-card .artbox, .sh-in .artbox { justify-self: start; }
 .photo { margin: 0; display: grid; gap: 3px; justify-items: center; max-width: 100%; }
 .photo img { display: block; width: 240px; max-width: 100%; max-height: 200px; object-fit: cover; border-radius: 12px; border: 1px solid var(--line); }
@@ -4854,7 +4855,21 @@ Object.assign(C5T4SC, {
 });
 })();
 
-const pic=(it,sm)=>{const csv=it&&(CUSTOM_SVGS[String(it.id)]||CUSTOM_SVGS[WKEY(it.w)]);if(csv)return `<div class="artbox${sm?' sm':''}">${csv}</div>`;if(it&&it.noImg)return '';const a=(it.st==='kotler'||it.st==='kotler2'||it.st==='donut'||it.st==='retreat'||it.st==='stapler'||it.st==='cram'||it.st==='writing'||it.st==='listening'||it.st==='cam5'||it.st==='cam5t2'||it.st==='cam5t4'||it.st==='cam5t3'||it.st==='kotler3'||/q12027$/.test(it.st))?ART(it):'';return a?`<div class="artbox${sm?' sm':''}">${a}</div>`:pic0(it,sm);};
+const renderSavedSvgImg=(entry, altWord)=>{
+  if(!entry) return '';
+  let code = '';
+  let alt = altWord || '';
+  if(typeof entry === 'string'){
+    code = entry.trim();
+  } else if(typeof entry === 'object' && entry.type === 'svg' && typeof entry.code === 'string'){
+    code = entry.code.trim();
+    if(entry.scene) alt = String(entry.scene);
+  }
+  if(!code || !/^<svg\b/i.test(code) || /<script|on\w+\s*=|javascript:|<foreignObject/i.test(code)) return '';
+  if(!/\bxmlns=/i.test(code)) code = code.replace(/^<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  return `<img class="art-svg-img" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(code)}" alt="${esc(alt)}" loading="lazy">`;
+};
+const pic=(it,sm)=>{const csv=it&&(CUSTOM_SVGS[String(it.id)]||CUSTOM_SVGS[WKEY(it.w)]);if(csv){const imgHtml=renderSavedSvgImg(csv, it.w);if(imgHtml)return `<div class="artbox${sm?' sm':''}">${imgHtml}</div>`;}if(it&&it.noImg)return '';const a=(it.st==='kotler'||it.st==='kotler2'||it.st==='donut'||it.st==='retreat'||it.st==='stapler'||it.st==='cram'||it.st==='writing'||it.st==='listening'||it.st==='cam5'||it.st==='cam5t2'||it.st==='cam5t4'||it.st==='cam5t3'||it.st==='kotler3'||/q12027$/.test(it.st))?ART(it):'';return a?`<div class="artbox${sm?' sm':''}">${a}</div>`:pic0(it,sm);};
 const pic0=(it,sm)=>it.photo?`<figure class="photo${sm?' sm':''}"><img src="${it.photo.d}" alt="Photo for ${esc(it.w)}" loading="lazy"><figcaption><a href="${esc(it.photo.page)}" target="_blank" rel="noopener">${esc(it.photo.cr)} · Wikimedia Commons</a></figcaption></figure>`:it.img?`<div class="pic${sm?' sm':''}" role="img" aria-label="Picture clue for ${esc(it.w)}">${it.img}</div>`:'';
 const markAns=(s,a)=>esc(s).replace('____',`<mark>${esc(a)}</mark>`);
 const exBlock=it=>{const ex=[];
@@ -5771,7 +5786,7 @@ const isKeySlash=e=>e.key==='/'||(!e.shiftKey&&e.code==='Slash');
 const isKeySpace=e=>e.key===' '||e.code==='Space';
 let keyHandler=null;
 document.addEventListener('keydown',e=>{
-  if(document.querySelector('.modal-backdrop:not([hidden]), .prof-gate:not([hidden])'))return;
+  if(document.querySelector('.modal-backdrop:not([hidden]), .prof-gate:not([hidden]), .aisum-modal-backdrop:not([hidden]), .vstour-overlay:not([hidden])'))return;
   if(e.ctrlKey||e.metaKey||e.altKey)return;
   const t=(e.target&&e.target.tagName)||'';
   if(isKeySlash(e)&&t!=='INPUT'&&t!=='TEXTAREA'&&t!=='SELECT'){e.preventDefault();if(mode!=='search')start('search');setTimeout(()=>{const q=document.getElementById('sq');q&&q.focus()},30);return}
@@ -5944,7 +5959,7 @@ Return ONLY valid JSON with exact keys:
 }
 If there are no grammar issues, return [] for grammar_issues. If there are no vocabulary issues, return [] for vocab_issues.`;
           try{
-            const resp=await fetchJsonT('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key='+encodeURIComponent(gKey),{
+            const resp=await fetchJsonT('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key='+encodeURIComponent(gKey),{
               method:'POST',headers:{'Content-Type':'application/json'},
               body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json',temperature:0.2}})
             },12000);
@@ -6057,7 +6072,7 @@ Check: (1) Did they use "${W}" (or a valid inflected form) accurately with its i
 Return ONLY valid JSON with exact keys:
 {"is_correct": true or false, "verdict": short 3-8 word summary, "explanation": clear 1-2 sentence feedback, "corrected_sentence": corrected natural sentence if incorrect, or an even more natural IELTS Band 8 version if correct}`;
           try{
-            const resp=await fetchJsonT('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key='+encodeURIComponent(gKey),{
+            const resp=await fetchJsonT('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key='+encodeURIComponent(gKey),{
               method:'POST',headers:{'Content-Type':'application/json'},
               body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json',temperature:0.2}})
             },12000);
@@ -6706,7 +6721,7 @@ Return ONLY a JSON object with exact keys:
  "ex": ONE natural example sentence containing "${w}" (if inflected, wrap the changed form in [square brackets] like She [ran] home),
  "em": 1-2 emoji depicting the meaning}`;
         try{
-          const resp=await fetchJsonT('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key='+encodeURIComponent(gKey),{
+          const resp=await fetchJsonT('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key='+encodeURIComponent(gKey),{
             method:'POST',headers:{'Content-Type':'application/json'},
             body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json',temperature:0.3}})
           },12000);
@@ -8434,7 +8449,7 @@ window.__translateEnToVi = async function(term, defEn, pos){
     if(gKey){
       const prompt=`Return ONLY JSON for English vocabulary "${term}" in context "${storySent.replace('____',term)}":
 {"pos":"n|v|adj|adv|phr v|phr","ipa":"/ipa/","m":"short clear English definition without POS prefix","vi":"natural Vietnamese meaning","syn":"1-3 synonyms separated by commas","rs":"natural real-world example sentence using ____ in place of ${term}"}`;
-      const resp=await fetchJsonT('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key='+encodeURIComponent(gKey),{
+      const resp=await fetchJsonT('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key='+encodeURIComponent(gKey),{
         method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json',temperature:0.2}})
       },10000);
@@ -8793,28 +8808,82 @@ window.__translateEnToVi = async function(term, defEn, pos){
     return wrapSvg(fallbacks[Math.abs(hHash + attempt) % fallbacks.length](), w);
   };
 
-  const tryGeminiSvg=async(it, attempt=0)=>{
-    let gKey=''; try{gKey=localStorage.getItem('dw_gemini_key')||'';}catch(e){}
+  const sanitizeSvgCode=(rawSvg, defaultViewBox='0 0 240 140')=>{
+    const m=String(rawSvg||'').match(/<svg[\s\S]*?<\/svg>/i);
+    if(!m) return null;
+    let code=m[0];
+    if(/<script|<foreignObject|<image|on\w+\s*=|javascript:/i.test(code)) return null;
+    // Enforce zero text labels inside SVG illustrations
+    code=code.replace(/<text\b[\s\S]*?<\/text>/gi, '').replace(/<tspan\b[\s\S]*?<\/tspan>/gi, '');
+    const vbMatch=code.match(/viewBox=["']([^"']+)["']/i);
+    const vb=vbMatch ? vbMatch[1].trim() : defaultViewBox;
+    code=code.replace(/<svg\b[^>]*>/i, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}">`);
+    return code.trim();
+  };
+
+  const getContextSentence=(it)=>{
+    if(!it) return '';
+    const ans=it.ans || it.w || '';
+    if(it.s) return String(it.s).replace(/____/g, ans).trim();
+    if(it.rs) return String(it.rs).replace(/____/g, it.ra || ans).trim();
+    if(it.mx) return String(it.mx).replace(/____/g, it.mxa || ans).trim();
+    return '';
+  };
+
+  const tryGeminiSvg=async(it, attempt=0, prevScene='')=>{
+    let gKey='';
+    try{ gKey=(localStorage.getItem('dw_gemini_key') || localStorage.getItem('vocabstories_gemini_api_key') || '').trim(); }catch(e){}
     if(!gKey) return null;
     const ctrl=typeof AbortController!=='undefined'?new AbortController():null;
-    const t=ctrl?setTimeout(()=>ctrl.abort(),10000):null;
+    const t=ctrl?setTimeout(()=>ctrl.abort(),15000):null;
     try{
-      const varyNote=attempt>0?`\n- This is regeneration #${attempt+1}: use a clearly different visual metaphor and color palette from a standard first draft while staying faithful to the meaning.`:'';
-      const prompt=`Create a clean, cute, flat hand-drawn storybook SVG illustration for the English vocabulary word "${it.w}" (English meaning: ${it.m}; Vietnamese: ${it.vi||''}; Synonym: ${it.syn||''}).
-Rules:
-- Return ONLY raw SVG markup starting with <svg viewBox="0 0 160 100" class="art"> and ending with </svg>.
-- Use a warm pastel background rect, clear recognizable objects/characters that directly depict the exact meaning, stroke="#3a2a28" outlines, NO external links, NO <script>, NO <image>, NO markdown fences.${varyNote}`;
-      const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key='+encodeURIComponent(gKey),{
-        method:'POST',headers:{'Content-Type':'application/json'},signal:ctrl?ctrl.signal:undefined,
-        body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{temperature:attempt>0?0.75:0.4}})
+      const ctxSent=getContextSentence(it);
+      const viMeaning=typeof getEffectiveMeaning==='function'?getEffectiveMeaning(it.w, it.vi):(it.vi||'');
+      const regenBlock=prevScene
+        ? `
+Previous visual concept to AVOID repeating: "${prevScene}"
+CRITICAL: Create a NEW, distinctly different, clearer visual concept and scene than the previous one.`
+        : (attempt>0 ? `
+CRITICAL: This is regeneration #${attempt+1}; invent a fresh, distinctly different visual concept and color palette.` : '');
+      const prompt=`You are designing a meaning-focused flashcard illustration for an English learner.
+Word: "${it.w}"
+Definition: ${it.m || ''}${viMeaning ? `
+Vietnamese meaning: ${viMeaning}` : ''}${it.syn && it.syn !== '–' ? `
+Synonym: ${it.syn}` : ''}${ctxSent ? `
+Context sentence from story: "${ctxSent}"` : ''}${regenBlock}
+
+Return ONLY valid JSON with exact keys in this order:
+{
+  "visualScene": "One short English sentence describing a concrete, immediately recognizable scene or clear visual metaphor that matches the word's exact meaning.",
+  "svgCode": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 140\">...</svg>"
+}
+
+Strict rules:
+1. Generate "visualScene" FIRST to anchor the drawing, then draw "svgCode" to closely depict that exact scene.
+2. Clean, flat minimalist vector art with viewBox="0 0 240 140", a soft pastel background <rect width="240" height="140" .../>, and at most 15 simple vector shapes (<rect>, <circle>, <ellipse>, <path>, <polygon>, <line>).
+3. ABSOLUTELY NO text, letters, numbers, or <text> tags anywhere inside the SVG.
+4. Avoid generic/abstract filler symbols (like random arrows or clocks) when a concrete scene works better (e.g. for "morning", draw a warm orange rising sun over soft green hills with gentle sunbeams and clouds).
+5. For abstract words (e.g. mitigate, expedite, contention), depict a clear, intuitive visual metaphor (e.g. shrinking storm clouds or a shield softening waves for "mitigate").
+6. No external URLs, no <script>, no <image>, no Base64 data.`;
+
+      const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key='+encodeURIComponent(gKey),{
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        signal:ctrl?ctrl.signal:undefined,
+        body:JSON.stringify({
+          contents:[{parts:[{text:prompt}]}],
+          generationConfig:{responseMimeType:'application/json', temperature:(prevScene || attempt>0)?0.85:0.45}
+        })
       });
       if(!r.ok) return null;
       const d=await r.json();
       const raw=d&&d.candidates&&d.candidates[0]&&d.candidates[0].content&&d.candidates[0].content.parts&&d.candidates[0].content.parts[0]&&d.candidates[0].content.parts[0].text;
       if(!raw) return null;
-      const m=raw.match(/<svg[\s\S]*?<\/svg>/i);
-      if(!m || /<script|on\w+\s*=|javascript:/i.test(m[0])) return null;
-      return m[0].replace(/<svg\b[^>]*>/i, '<svg viewBox="0 0 160 100" class="art" role="img">');
+      const parsed=JSON.parse(String(raw).replace(/^```json\s*|```$/gi,'').trim());
+      const scene=String(parsed && parsed.visualScene || '').trim().slice(0, 220);
+      const code=sanitizeSvgCode(parsed && parsed.svgCode, '0 0 240 140');
+      if(!code) return null;
+      return { type: 'svg', scene: scene || `Illustration for ${it.w}`, code };
     }catch(e){ return null; }
     finally{ if(t) clearTimeout(t); }
   };
@@ -8829,13 +8898,18 @@ Rules:
   const genCount=new Map();
   window.__genWordSvg=async(it, allowAi=true, deferSync=false, forceNew=false)=>{
     const prev=genCount.get(it.id)||0;
-    const hasExisting=!!(CUSTOM_SVGS[String(it.id)]||CUSTOM_SVGS[WKEY(it.w)]);
-    const attempt=(prev===0 && hasExisting && forceNew) ? 1 : prev;
+    const existing=CUSTOM_SVGS[String(it.id)] || CUSTOM_SVGS[WKEY(it.w)] || null;
+    const prevScene=(existing && typeof existing==='object' && typeof existing.scene==='string') ? existing.scene.trim() : '';
+    const attempt=(prev===0 && !!existing && forceNew) ? 1 : prev;
     genCount.set(it.id, attempt+1);
-    let svg=null;
-    if(allowAi) svg=await tryGeminiSvg(it, attempt);
-    if(!svg) svg=composeHandDrawn(it, attempt);
-    CUSTOM_SVGS[String(it.id)]=svg;
+    let visual=null;
+    if(allowAi) visual=await tryGeminiSvg(it, attempt, forceNew ? prevScene : '');
+    if(!visual){
+      const fallbackRaw=composeHandDrawn(it, attempt);
+      const fallbackClean=sanitizeSvgCode(fallbackRaw, '0 0 160 100') || fallbackRaw;
+      visual={ type: 'svg', scene: `Minimalist illustration for ${it.w}`, code: fallbackClean };
+    }
+    CUSTOM_SVGS[String(it.id)]=visual;
     const wk=WKEY(it.w);
     if(wk && CUSTOM_SVGS[wk]) delete CUSTOM_SVGS[wk];
     it.noImg=false;
@@ -8869,6 +8943,11 @@ Rules:
     Object.entries(obj||{}).forEach(([k,v])=>{
       if(typeof v==='string' && v.startsWith('<svg')){
         if(CUSTOM_SVGS[k]!==v){ CUSTOM_SVGS[k]=v; changed=true; }
+        clearNoImg(k);
+      } else if(v && typeof v==='object' && v.type==='svg' && typeof v.code==='string' && /^<svg\b/i.test(v.code.trim())){
+        const cur=CUSTOM_SVGS[k];
+        const same=cur && typeof cur==='object' && cur.type==='svg' && cur.code===v.code && cur.scene===v.scene;
+        if(!same){ CUSTOM_SVGS[k]={ type: 'svg', scene: String(v.scene||''), code: v.code }; changed=true; }
         clearNoImg(k);
       }
     });
@@ -9004,10 +9083,11 @@ Return ONLY valid JSON with exact keys:
   "issues": [{"sound": "specific syllable/phoneme e.g. /θ/ or ending -t or stress", "tip": "clear 1-sentence correction tip"}]
 }
 If pronunciation is accurate (>=90%), return [] for issues.`;
-    const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + encodeURIComponent(gKey), {
+    const cleanMime = String(blob.type || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+    const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' + encodeURIComponent(gKey), {
       method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({
-        contents: [{parts: [{inlineData: {mimeType: blob.type || 'audio/webm', data: b64}}, {text: prompt}]}],
+        contents: [{parts: [{inlineData: {mimeType: cleanMime, data: b64}}, {text: prompt}]}],
         generationConfig: {responseMimeType: 'application/json', temperature: 0.2}
       })
     });
