@@ -1640,6 +1640,8 @@ body.ui-collapsed .inspector-card { max-height: calc(100dvh - 60px) !important; 
   background: var(--surface);
   color: var(--fg);
   font: 700 15px var(--body);
+  text-decoration: none;
+  box-sizing: border-box;
   cursor: pointer;
   box-shadow: var(--shadow-sm);
   transition: transform .15s ease, border-color .15s ease, background .15s ease, box-shadow .15s ease;
@@ -2479,13 +2481,13 @@ body:not(.is-admin) #ytKeyDetails {
       </button>
 
       <div class="auth-iab-box" id="openInBrowserBox" hidden>
-        <button type="button" class="auth-iab-btn" id="openInSafariBtn">
+        <a class="auth-iab-btn" id="openInSafariBtn" href="#" target="_blank" rel="noopener">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="10"/>
             <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>
           </svg>
           <span id="openInSafariLabel">Mở bằng Safari</span>
-        </button>
+        </a>
       </div>
 
       <a class="auth-guide-btn" id="authGuideVideoBtn" href="https://youtu.be/WhpPbly2NU8?si=RGQXc04HruXokiUw" target="_blank" rel="noopener noreferrer">
@@ -9195,6 +9197,21 @@ If pronunciation is accurate (>=90%), return [] for issues.`;
     };
     if(openSafariLbl) openSafariLbl.textContent = isAndroid ? 'Mở bằng Chrome' : 'Mở bằng Safari';
     if(openSafariBtn){
+      const currentHref = window.location.href;
+      if(isIOS){
+        const safariUrl = 'x-safari-' + currentHref.replace(/^http:\/\//i, 'https://');
+        openSafariBtn.setAttribute('href', safariUrl);
+        openSafariBtn.setAttribute('target', '_blank');
+      } else if(isAndroid){
+        const noProto = currentHref.replace(/^https?:\/\//i, '');
+        const scheme = /^http:\/\//i.test(currentHref) ? 'http' : 'https';
+        openSafariBtn.setAttribute('href', `intent://${noProto}#Intent;scheme=${scheme};package=com.android.chrome;end`);
+        openSafariBtn.removeAttribute('target');
+      } else {
+        openSafariBtn.setAttribute('href', currentHref);
+        openSafariBtn.setAttribute('target', '_blank');
+      }
+
       openSafariBtn.onclick = () => {
         const href = window.location.href;
         let leftPage = false;
@@ -9208,49 +9225,24 @@ If pronunciation is accurate (>=90%), return [] for issues.`;
           window.removeEventListener('pagehide', markLeft);
         };
 
-        if(isIOS){
-          const safariUrl = href.replace(/^https:\/\//i, 'x-safari-https://').replace(/^http:\/\//i, 'x-safari-http://');
-          try {
-            const a = document.createElement('a');
-            a.href = safariUrl;
-            a.rel = 'noopener';
-            a.style.display = 'none';
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-          } catch (e) {
-            window.location.href = safariUrl;
-          }
+        if(isIOS || isAndroid){
           setTimeout(() => {
             cleanupWatch();
             if (!leftPage && !document.hidden) {
               copyLinkSilent(href);
-              const msg = isMetaIab
-                ? 'Messenger chặn mở Safari tự động. Bạn hãy bấm ••• ở góc trên phải (hoặc nút Chia sẻ góc dưới phải) → chọn "Mở trong trình duyệt ngoài" / "Mở bằng Safari", hoặc dán link đã sao chép vào Safari.'
-                : 'Ứng dụng đang chặn mở Safari tự động. Bạn hãy bấm ••• ở góc màn hình → chọn "Mở bằng Safari", hoặc dán link đã sao chép vào Safari.';
+              const msg = isAndroid
+                ? 'Ứng dụng đang chặn mở Chrome tự động. Bạn hãy bấm ⋮ ở góc trên phải → chọn "Mở trong Chrome", hoặc dán link đã sao chép vào Chrome.'
+                : (isMetaIab
+                  ? 'Messenger đang chặn mở Safari tự động. Bạn hãy bấm ••• ở góc trên phải (hoặc nút Chia sẻ góc dưới phải) → chọn "Mở trong trình duyệt ngoài" / "Mở bằng Safari", hoặc dán link đã sao chép vào Safari.'
+                  : 'Ứng dụng đang chặn mở Safari tự động. Bạn hãy bấm ••• ở góc màn hình → chọn "Mở bằng Safari", hoặc dán link đã sao chép vào Safari.');
               if (statusEl) {
                 statusEl.textContent = msg;
                 statusEl.className = 'cmsg ok';
               }
             }
-          }, 750);
-        } else if(isAndroid){
-          const noProto = href.replace(/^https?:\/\//i, '');
-          const scheme = /^http:\/\//i.test(href) ? 'http' : 'https';
-          window.location.href = `intent://${noProto}#Intent;scheme=${scheme};package=com.android.chrome;end`;
-          setTimeout(() => {
-            cleanupWatch();
-            if (!leftPage && !document.hidden) {
-              copyLinkSilent(href);
-              if (statusEl) {
-                statusEl.textContent = 'Ứng dụng đang chặn mở Chrome tự động. Bạn hãy bấm ⋮ ở góc trên phải → chọn "Mở trong Chrome", hoặc dán link đã sao chép vào Chrome.';
-                statusEl.className = 'cmsg ok';
-              }
-            }
-          }, 750);
+          }, 850);
         } else {
           cleanupWatch();
-          window.open(href, '_blank', 'noopener');
         }
       };
     }
