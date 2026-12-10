@@ -1660,6 +1660,59 @@ body.ui-collapsed .inspector-card { max-height: calc(100dvh - 60px) !important; 
   line-height: 1.5;
   color: var(--muted);
 }
+.auth-iab-box {
+  width: 100%;
+  display: grid;
+  gap: 10px;
+}
+.auth-iab-box[hidden] { display: none !important; }
+.auth-iab-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 48px;
+  padding: 0 20px;
+  border-radius: 14px;
+  border: none;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font: 700 15px var(--body);
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: transform .15s ease, background .15s ease, box-shadow .15s ease;
+}
+.auth-iab-btn:hover {
+  background: var(--accent-hover);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-md);
+}
+.auth-iab-copy {
+  width: 100%;
+  height: 40px;
+  border-radius: 12px;
+  border: 1.5px solid var(--line);
+  background: var(--bg-subtle);
+  color: var(--fg);
+  font: 600 13.5px var(--body);
+  cursor: pointer;
+}
+.auth-iab-copy:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.auth-iab-tip {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  background: var(--bg-subtle);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  text-align: left;
+}
 .auth-loading {
   display: inline-flex;
   align-items: center;
@@ -2413,6 +2466,18 @@ body.ui-collapsed .inspector-card { max-height: calc(100dvh - 60px) !important; 
         </svg>
         <span id="googleSignInLabel">Continue with Google</span>
       </button>
+
+      <div class="auth-iab-box" id="openInBrowserBox" hidden>
+        <button type="button" class="auth-iab-btn" id="openInSafariBtn">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"/>
+            <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>
+          </svg>
+          <span id="openInSafariLabel">Mở bằng Safari</span>
+        </button>
+        <button type="button" class="auth-iab-copy" id="copyAppUrlBtn">Sao chép link trang web</button>
+        <p class="auth-iab-tip" id="openInSafariTip">Trình duyệt trong ứng dụng (Zalo / Facebook) không hỗ trợ đăng nhập Google. Nhấn <b>Mở bằng Safari</b> ở trên, hoặc chọn biểu tượng <b>•••</b> ở góc trên → <b>Mở bằng Safari</b>.</p>
+      </div>
 
       <div class="cmsg" id="profileStatus" role="status" style="min-height:18px"></div>
 
@@ -8971,8 +9036,78 @@ If pronunciation is accurate (>=90%), return [] for issues.`;
   const acctMenuImg = $('#acctMenuImg'), acctMenuAv = $('#acctMenuAv');
   const acctMenuName = $('#acctMenuName'), acctMenuEmail = $('#acctMenuEmail'), signOutBtn = $('#signOutBtn');
   const modal = $('#profileModal'), loadingBox = $('#authLoadingBox'), googleBtn = $('#googleSignInBtn'), googleLbl = $('#googleSignInLabel');
+  const iabBox = $('#openInBrowserBox'), openSafariBtn = $('#openInSafariBtn'), openSafariLbl = $('#openInSafariLabel');
+  const copyUrlBtn = $('#copyAppUrlBtn'), openSafariTip = $('#openInSafariTip');
   const statusEl = $('#profileStatus');
   if(!modal || !googleBtn) return;
+
+  const ua = navigator.userAgent || '';
+  const isIOS = /iPhone|iPad|iPod/i.test(ua);
+  const isAndroid = /Android/i.test(ua);
+  const isInAppBrowser = /Zalo|FBAN|FBAV|FB_IAB|Instagram|Line\/|Messenger|MicroMessenger/i.test(ua);
+
+  const copyCurrentUrl = async () => {
+    const url = window.location.href;
+    try {
+      if(navigator.clipboard && navigator.clipboard.writeText){
+        await navigator.clipboard.writeText(url);
+        return true;
+      }
+    } catch(e){}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return !!ok;
+    } catch(e){ return false; }
+  };
+
+  if(isInAppBrowser && iabBox){
+    if(openSafariLbl) openSafariLbl.textContent = isAndroid ? 'Mở bằng Chrome' : 'Mở bằng Safari';
+    if(openSafariTip && isAndroid){
+      openSafariTip.innerHTML = 'Trình duyệt trong ứng dụng (Zalo / Facebook) không hỗ trợ đăng nhập Google. Nhấn <b>Mở bằng Chrome</b> ở trên, hoặc chọn <b>•••</b> ở góc trên → <b>Mở bằng trình duyệt</b>.';
+    }
+    if(openSafariBtn){
+      openSafariBtn.onclick = () => {
+        const href = window.location.href;
+        if(isIOS){
+          // Attempt direct handoff to Safari on iOS (works on iOS 17+ WebViews that allow x-safari-https)
+          const safariUrl = href.replace(/^https:\/\//i, 'x-safari-https://').replace(/^http:\/\//i, 'x-safari-http://');
+          window.location.href = safariUrl;
+        } else if(isAndroid){
+          const noProto = href.replace(/^https?:\/\//i, '');
+          const scheme = /^http:\/\//i.test(href) ? 'http' : 'https';
+          window.location.href = `intent://${noProto}#Intent;scheme=${scheme};package=com.android.chrome;end`;
+        } else {
+          window.open(href, '_blank', 'noopener');
+        }
+        // Fallback if Zalo blocks external scheme launch: copy URL and guide user to tap ••• -> Mở bằng Safari
+        setTimeout(async () => {
+          if(document.visibilityState === 'visible'){
+            const copied = await copyCurrentUrl();
+            setSt(
+              copied
+                ? 'Zalo chặn tự mở trình duyệt — đã sao chép link! Hãy nhấn ••• ở góc trên → Mở bằng Safari (hoặc dán vào Safari).'
+                : 'Zalo chặn tự mở trình duyệt — hãy nhấn ••• ở góc trên → Mở bằng Safari.',
+              true
+            );
+          }
+        }, 700);
+      };
+    }
+    if(copyUrlBtn){
+      copyUrlBtn.onclick = async () => {
+        const ok = await copyCurrentUrl();
+        setSt(ok ? 'Đã sao chép link! Hãy mở Safari và dán vào thanh địa chỉ để đăng nhập.' : 'Không thể tự sao chép — hãy nhấn ••• ở góc trên → Mở bằng Safari.', ok);
+      };
+    }
+  }
 
   let fbAuth = null, authUnsub = null, isSigningIn = false;
 
@@ -9191,7 +9326,13 @@ If pronunciation is accurate (>=90%), return [] for issues.`;
       } finally {
         signOutBtn.disabled = false;
         loadingBox.hidden = true;
-        googleBtn.hidden = false;
+        if(isInAppBrowser && iabBox){
+          googleBtn.hidden = true;
+          iabBox.hidden = false;
+        } else {
+          if(iabBox) iabBox.hidden = true;
+          googleBtn.hidden = false;
+        }
         setSt('You have been signed out.', true);
         modal.hidden = false;
       }
@@ -9267,9 +9408,15 @@ If pronunciation is accurate (>=90%), return [] for issues.`;
           if(ACTIVE_PROFILE_ID || window.__CURRENT_AUTH_USER){
             clearUserSessionState();
           }
-          googleBtn.hidden = false;
-          googleBtn.disabled = false;
-          if(googleLbl) googleLbl.textContent = 'Continue with Google';
+          if(isInAppBrowser && iabBox){
+            googleBtn.hidden = true;
+            iabBox.hidden = false;
+          } else {
+            if(iabBox) iabBox.hidden = true;
+            googleBtn.hidden = false;
+            googleBtn.disabled = false;
+            if(googleLbl) googleLbl.textContent = 'Continue with Google';
+          }
           modal.hidden = false;
         }
       });
@@ -11211,610 +11358,5 @@ start(mode);
   }
 })();
 </script>
-  <!-- ================= VOCABSTORIES INTERACTIVE TOUR MODULE ================= -->
-<style data-module="vs-tour">
-.vstour-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 9800;
-  pointer-events: auto;
-}
-.vstour-overlay[hidden] { display: none !important; }
-.vstour-dim {
-  position: fixed;
-  inset: 0;
-  background: rgba(15, 10, 12, 0.58);
-  transition: opacity 0.2s ease;
-}
-.vstour-spot {
-  position: fixed;
-  z-index: 9801;
-  border-radius: 12px;
-  box-shadow: 0 0 0 3px var(--accent, #BE185D), 0 0 0 9999px rgba(15, 10, 12, 0.62);
-  pointer-events: none;
-  transition: top 0.26s ease, left 0.26s ease, width 0.26s ease, height 0.26s ease, opacity 0.2s ease;
-}
-.vstour-card {
-  position: fixed;
-  z-index: 9802;
-  width: min(390px, calc(100vw - 24px));
-  background: var(--surface, #FFFFFF);
-  color: var(--fg, #2D1B18);
-  border: 1.5px solid var(--accent, #BE185D);
-  border-radius: 18px;
-  padding: 18px 20px 16px;
-  box-shadow: 0 18px 46px rgba(15, 10, 12, 0.32);
-  display: grid;
-  gap: 10px;
-  transition: top 0.25s ease, left 0.25s ease;
-}
-.vstour-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.vstour-step-pill {
-  font: 800 11.5px var(--body, system-ui, sans-serif);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: var(--accent-soft, #FCE7F3);
-  color: var(--accent, #BE185D);
-}
-.vstour-top-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.vstour-tts-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid var(--line, #E8D2D9);
-  background: var(--bg, #FCF7F8);
-  color: var(--fg, #2D1B18);
-  font: 700 12px var(--body, system-ui, sans-serif);
-  cursor: pointer;
-}
-.vstour-tts-btn.on {
-  border-color: var(--accent, #BE185D);
-  background: var(--accent-soft, #FCE7F3);
-  color: var(--accent, #BE185D);
-}
-.vstour-close {
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  border: 0;
-  background: var(--sunk, #F5E6EB);
-  color: var(--fg, #2D1B18);
-  font: 700 18px/1 var(--body, system-ui, sans-serif);
-  cursor: pointer;
-}
-.vstour-title {
-  margin: 0;
-  font-family: var(--display, system-ui, sans-serif);
-  font-size: 18px;
-  font-weight: 800;
-  line-height: 1.25;
-}
-.vstour-desc {
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.6;
-  color: var(--fg, #2D1B18);
-}
-.vstour-tips {
-  margin: 0;
-  padding: 9px 12px 9px 26px;
-  border-radius: 12px;
-  background: var(--bg-subtle, #F6ECEF);
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--muted, #765B56);
-  display: grid;
-  gap: 4px;
-}
-.vstour-tips b { color: var(--fg, #2D1B18); }
-.vstour-prog {
-  height: 5px;
-  border-radius: 999px;
-  background: var(--sunk, #F5E6EB);
-  overflow: hidden;
-}
-.vstour-prog i {
-  display: block;
-  height: 100%;
-  background: var(--accent, #BE185D);
-  transition: width 0.25s ease;
-}
-.vstour-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 2px;
-}
-.vstour-foot-right {
-  display: inline-flex;
-  gap: 6px;
-}
-.vstour-btn {
-  font: 700 13.5px var(--body, system-ui, sans-serif);
-  padding: 8px 14px;
-  border-radius: 10px;
-  border: 1.5px solid var(--accent, #BE185D);
-  background: var(--accent, #BE185D);
-  color: var(--accent-fg, #FFFFFF);
-  cursor: pointer;
-}
-.vstour-btn:hover:not(:disabled) {
-  background: var(--accent-hover, #9D174D);
-  border-color: var(--accent-hover, #9D174D);
-}
-.vstour-btn.ghost {
-  background: transparent;
-  color: var(--accent, #BE185D);
-  border-color: var(--line, #E8D2D9);
-}
-.vstour-btn.ghost:hover:not(:disabled) {
-  background: var(--accent-soft, #FCE7F3);
-  border-color: var(--accent, #BE185D);
-}
-.vstour-btn:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-@media (max-width: 1180px) {
-  #vsTourLaunchBtn .btn-lbl { display: none; }
-}
-@media (max-width: 640px) {
-  .vstour-card {
-    padding: 15px 15px 14px;
-    border-radius: 16px;
-  }
-  .vstour-title { font-size: 16.5px; }
-  .vstour-desc { font-size: 13.5px; }
-}
-</style>
-
-<script data-module="vs-tour">
-(function () {
-  const STEPS = [
-    {
-      selector: '#brandHome',
-      mode: 'home',
-      title: 'Chào mừng đến với VocabStories!',
-      desc: 'Không gian học từ vựng tiếng Anh tương tác ngay trên chính những tài liệu bạn yêu thích. Hãy cùng đi qua nhanh toàn bộ tính năng của ứng dụng trong khoảng 1 phút nhé!',
-      tips: [
-        'Bấm nút <b>🔊 Đọc</b> ở góc trên thẻ này nếu bạn muốn nghe thuyết minh tiếng Việt tự động.',
-        'Bạn có thể dùng phím mũi tên <b>← / →</b> để chuyển bước hoặc <b>Esc</b> để đóng bất cứ lúc nào.'
-      ]
-    },
-    {
-      selector: 'nav.modes button[data-mode="home"]',
-      mode: 'home',
-      title: '1. Thư viện bài đọc (Library)',
-      desc: 'Nơi hiển thị toàn bộ các bài đọc (Stories) và tổng số từ vựng bạn đã chinh phục. Bạn có thể lọc theo chủ đề, xem tiến độ từng bài và mở nhanh sang chế độ Đọc hoặc Flashcards.',
-      tips: [
-        'Mọi tiến độ học đều được lưu tự động theo tài khoản Google của bạn.'
-      ]
-    },
-    {
-      selector: 'nav.modes button[data-mode="read"]',
-      mode: 'read',
-      title: '2. Đọc hiểu, Highlight AI & AI Summary',
-      desc: 'Tải lên file Word (.docx) hoặc PDF bất kỳ để vừa đọc vừa tra từ ngay trên một màn hình.',
-      tips: [
-        '<b>Highlight từ mới:</b> Bôi đen từ chưa biết → bấm Highlight để AI tự tạo nghĩa Anh–Việt, ví dụ thực tế (có thể tự sửa lại nghĩa tiếng Việt).',
-        '<b>Story & Sub-story:</b> Tổ chức tài liệu dài thành nhiều phần nhỏ, dễ dàng thêm/sửa/xóa qua nút <b>Edit Stories</b>.',
-        '<b>AI Summary:</b> Tóm tắt lại toàn bộ câu chuyện để ôn nhanh loạt từ mới sau khi đọc xong.'
-      ]
-    },
-    {
-      selector: 'nav.modes button[data-mode="cards"]',
-      mode: 'cards',
-      title: '3. Flashcards & Quy tắc 30 lần lặp lại',
-      desc: 'Mọi từ bạn đã highlight sẽ tự động xuất hiện ở đây để bạn ghi nhớ sâu.',
-      tips: [
-        '<b>30 dấu tích:</b> Tích lũy đủ 30 lần ôn tập cho một từ để đánh dấu đã làm chủ hoàn toàn.',
-        '<b>Check Pronunciation:</b> Tự đọc lại từ và kiểm tra độ chính xác phát âm ngay lập tức.',
-        '<b>Tiện ích thẻ:</b> Tạo ảnh minh họa bằng AI, gõ lại từ để luyện chính tả, chọn giọng US/UK, chỉnh tốc độ đọc và ghép từ đồng nghĩa (<b>Map Synonym</b>).'
-      ]
-    },
-    {
-      selector: 'nav.modes button[data-mode="fill"]',
-      mode: 'fill',
-      title: '4. Luyện tập 5 chế độ (Practice)',
-      desc: 'Củng cố trí nhớ toàn diện qua 5 dạng bài tập đa dạng kèm hệ thống phím tắt thao tác cực nhanh.',
-      tips: [
-        '<b>Fill in the blank</b> (điền từ) & <b>Listen and Type</b> (nghe chép chính tả) có sẵn Hint và Show Answer.',
-        '<b>Give Sentences:</b> Tự đặt câu rồi bấm <b>Evaluate</b> để AI chấm điểm và <b>Correct Sentences</b> để sửa lỗi.',
-        '<b>Multiple Choice</b> (trắc nghiệm 4 đáp án) & <b>Match Pairs</b> (nối cặp từ – nghĩa).'
-      ]
-    },
-    {
-      selector: 'nav.modes button[data-mode="fam"]',
-      mode: 'fam',
-      title: '5. Gia đình từ (Word Family)',
-      desc: 'Lưu trữ trọn bộ các dạng Danh từ, Động từ, Tính từ, Trạng từ của một từ gốc để mở rộng vốn từ một cách có hệ thống.',
-      tips: [
-        'Ví dụ: lưu đầy đủ các dạng liên quan của một từ mới ngay sau khi gặp trong bài đọc.'
-      ]
-    },
-    {
-      selector: 'nav.modes button[data-mode="syn"]',
-      mode: 'syn',
-      title: '6. Nhóm từ đồng nghĩa (Synonyms)',
-      desc: 'Tổng hợp sẵn các nhóm từ đồng nghĩa thiết yếu cùng toàn bộ những cặp từ bạn đã tự liên kết từ mục Flashcards.',
-      tips: [
-        'Bạn có thể ẩn tất cả, mở tất cả hoặc bấm mở từng thẻ để tự kiểm tra phản xạ từ vựng.'
-      ]
-    },
-    {
-      selector: 'nav.modes button[data-mode="dash"]',
-      mode: 'dash',
-      title: '7. Bảng thống kê tiến độ (Dashboard)',
-      desc: 'Theo dõi chi tiết số lần ôn tập của từng từ trong mỗi bài đọc, kèm biểu đồ tổng hợp toàn bộ vốn từ đã học và cần ôn lại.',
-      tips: [
-        'Bấm vào từng ô thống kê để nhảy thẳng sang ôn tập đúng nhóm từ đó.'
-      ]
-    },
-    {
-      selector: 'nav.modes button[data-mode="search"]',
-      mode: 'search',
-      title: '8. Tra cứu nhanh (Search)',
-      desc: 'Cuốn từ điển mini cá nhân hóa giúp bạn tìm lại ngay bất kỳ từ nào đã học kèm nghĩa, ví dụ và hình ảnh minh họa.',
-      tips: [
-        'Mẹo nhanh: Nhấn phím <b>/</b> trên bàn phím bất cứ lúc nào để mở ô tìm kiếm.'
-      ]
-    },
-    {
-      selector: 'nav.modes button[data-mode="add"]',
-      mode: 'add',
-      title: '9. Thêm thẻ tự do với AI (New Card)',
-      desc: 'Bắt gặp một từ hay khi lướt web hay đọc tin tức? Nhập từ vào ô <b>Word or phrase</b> rồi bấm <b>Generate by AI</b>.',
-      tips: [
-        'AI sẽ tự động điền trọn bộ nghĩa tiếng Anh, tiếng Việt, phiên âm, ví dụ và hình ảnh để lưu ngay vào <b>My Cards</b>.'
-      ]
-    },
-    {
-      selector: '.header-utils',
-      mode: 'home',
-      title: '10. Tiện ích thông minh & Giữ chuỗi',
-      desc: 'Tối ưu trải nghiệm học hằng ngày với loạt công cụ ngay trên thanh tiêu đề:',
-      tips: [
-        '<b>☁️ Cloud Sync & 💾 Backup:</b> Đồng bộ dữ liệu nhiều thiết bị hoặc tải bản sao lưu.',
-        '<b>⌨️ Âm thanh gõ phím, 🌙 Sáng/Tối & ▲ Hide:</b> Tùy biến giao diện dịu mắt và ẩn thanh menu để mở rộng không gian học.',
-        '<b>🔥 Giữ chuỗi (Daily Streak):</b> Hoàn thành 10 thẻ từ mỗi ngày để thắp sáng ngọn lửa thành tích!'
-      ]
-    }
-  ];
-
-  let idx = 0;
-  let active = false;
-  let ttsEnabled = false;
-  let overlay, dim, spot, card;
-
-  function speakText(text) {
-    if (!('speechSynthesis' in window)) return;
-    try {
-      window.speechSynthesis.cancel();
-      if (!ttsEnabled || !text) return;
-      const clean = text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-      const u = new SpeechSynthesisUtterance(clean);
-      u.lang = 'vi-VN';
-      u.rate = 1.02;
-      const voices = window.speechSynthesis.getVoices();
-      const viVoice = voices.find(v => /^vi/i.test(v.lang));
-      if (viVoice) u.voice = viVoice;
-      window.speechSynthesis.speak(u);
-    } catch (e) {}
-  }
-
-  function stopSpeech() {
-    if ('speechSynthesis' in window) {
-      try { window.speechSynthesis.cancel(); } catch (e) {}
-    }
-  }
-
-  function buildUI() {
-    if (overlay) return;
-    overlay = document.createElement('div');
-    overlay.className = 'vstour-overlay';
-    overlay.hidden = true;
-    overlay.setAttribute('role', 'dialog');
-    overlay.setAttribute('aria-modal', 'true');
-    overlay.setAttribute('aria-label', 'Hướng dẫn sử dụng VocabStories');
-
-    dim = document.createElement('div');
-    dim.className = 'vstour-dim';
-    dim.addEventListener('click', closeTour);
-
-    spot = document.createElement('div');
-    spot.className = 'vstour-spot';
-
-    card = document.createElement('div');
-    card.className = 'vstour-card';
-
-    overlay.append(dim, spot, card);
-    document.body.appendChild(overlay);
-  }
-
-  function positionStep(step) {
-    const el = step.selector ? document.querySelector(step.selector) : null;
-    const isVisible = el && el.offsetWidth > 0 && el.offsetHeight > 0;
-
-    if (isVisible) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
-    }
-
-    const place = () => {
-      if (!active) return;
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      const cardRect = card.getBoundingClientRect();
-      const cw = cardRect.width || Math.min(390, vw - 24);
-      const ch = cardRect.height || 260;
-
-      if (isVisible) {
-        const r = el.getBoundingClientRect();
-        const pad = 6;
-        const top = Math.max(4, r.top - pad);
-        const left = Math.max(4, r.left - pad);
-        const width = Math.min(vw - left - 4, r.width + pad * 2);
-        const height = Math.min(vh - top - 4, r.height + pad * 2);
-
-        dim.style.opacity = '0';
-        spot.style.opacity = '1';
-        spot.style.top = top + 'px';
-        spot.style.left = left + 'px';
-        spot.style.width = width + 'px';
-        spot.style.height = height + 'px';
-
-        let cTop = r.bottom + 14;
-        if (cTop + ch > vh - 12) {
-          cTop = r.top - ch - 14;
-        }
-        if (cTop < 12) {
-          cTop = Math.max(12, Math.min(vh - ch - 12, (vh - ch) / 2));
-        }
-        let cLeft = r.left + r.width / 2 - cw / 2;
-        cLeft = Math.max(12, Math.min(vw - cw - 12, cLeft));
-
-        card.style.top = cTop + 'px';
-        card.style.left = cLeft + 'px';
-      } else {
-        dim.style.opacity = '1';
-        spot.style.opacity = '0';
-        card.style.top = Math.max(12, (vh - ch) / 2) + 'px';
-        card.style.left = Math.max(12, (vw - cw) / 2) + 'px';
-      }
-    };
-
-    requestAnimationFrame(() => setTimeout(place, 60));
-  }
-
-  function renderStep() {
-    const step = STEPS[idx];
-    if (!step) return closeTour();
-
-    if (document.body.classList.contains('ui-collapsed')) {
-      const expandBtn = document.getElementById('expandMenuBtn');
-      if (expandBtn) expandBtn.click();
-    }
-
-    if (step.mode) {
-      const tab = document.querySelector('nav.modes button[data-mode="' + step.mode + '"]');
-      if (tab && tab.getAttribute('aria-selected') !== 'true') {
-        tab.click();
-      }
-    }
-
-    const pct = Math.round(((idx + 1) / STEPS.length) * 100);
-    const tipsHtml = step.tips && step.tips.length
-      ? '<ul class="vstour-tips">' + step.tips.map(t => '<li>' + t + '</li>').join('') + '</ul>'
-      : '';
-
-    card.innerHTML =
-      '<div class="vstour-top">' +
-        '<span class="vstour-step-pill">Bước ' + (idx + 1) + ' / ' + STEPS.length + '</span>' +
-        '<div class="vstour-top-actions">' +
-          '<button type="button" class="vstour-tts-btn' + (ttsEnabled ? ' on' : '') + '" id="vsTourTtsBtn" title="Bật/tắt giọng đọc hướng dẫn">' +
-            (ttsEnabled ? '🔊 Đang đọc' : '🔇 Đọc') +
-          '</button>' +
-          '<button type="button" class="vstour-close" id="vsTourCloseBtn" aria-label="Đóng hướng dẫn">×</button>' +
-        '</div>' +
-      '</div>' +
-      '<h3 class="vstour-title">' + step.title + '</h3>' +
-      '<p class="vstour-desc">' + step.desc + '</p>' +
-      tipsHtml +
-      '<div class="vstour-prog"><i style="width:' + pct + '%"></i></div>' +
-      '<div class="vstour-foot">' +
-        '<button type="button" class="vstour-btn ghost" id="vsTourSkipBtn">Bỏ qua</button>' +
-        '<div class="vstour-foot-right">' +
-          '<button type="button" class="vstour-btn ghost" id="vsTourPrevBtn"' + (idx === 0 ? ' disabled' : '') + '>← Trước</button>' +
-          '<button type="button" class="vstour-btn" id="vsTourNextBtn">' + (idx === STEPS.length - 1 ? 'Hoàn thành ✓' : 'Tiếp theo →') + '</button>' +
-        '</div>' +
-      '</div>';
-
-    card.querySelector('#vsTourCloseBtn').addEventListener('click', closeTour);
-    card.querySelector('#vsTourSkipBtn').addEventListener('click', closeTour);
-    card.querySelector('#vsTourPrevBtn').addEventListener('click', () => { if (idx > 0) { idx--; renderStep(); } });
-    card.querySelector('#vsTourNextBtn').addEventListener('click', () => {
-      if (idx < STEPS.length - 1) { idx++; renderStep(); } else { closeTour(); }
-    });
-    card.querySelector('#vsTourTtsBtn').addEventListener('click', () => {
-      ttsEnabled = !ttsEnabled;
-      const btn = card.querySelector('#vsTourTtsBtn');
-      btn.classList.toggle('on', ttsEnabled);
-      btn.textContent = ttsEnabled ? '🔊 Đang đọc' : '🔇 Đọc';
-      if (ttsEnabled) {
-        speakText(step.title + '. ' + step.desc + ' ' + (step.tips || []).join('. '));
-      } else {
-        stopSpeech();
-      }
-    });
-
-    positionStep(step);
-    if (ttsEnabled) {
-      speakText(step.title + '. ' + step.desc + ' ' + (step.tips || []).join('. '));
-    }
-  }
-
-  function startTour() {
-    buildUI();
-    idx = 0;
-    active = true;
-    overlay.hidden = false;
-    renderStep();
-  }
-
-  function closeTour() {
-    active = false;
-    stopSpeech();
-    if (overlay) overlay.hidden = true;
-  }
-
-  function injectLauncher() {
-    const utils = document.querySelector('.header-utils');
-    if (!utils || document.getElementById('vsTourLaunchBtn')) return;
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.id = 'vsTourLaunchBtn';
-    btn.className = 'icon-btn';
-    btn.title = 'Hướng dẫn sử dụng VocabStories';
-    btn.setAttribute('aria-label', 'Hướng dẫn sử dụng VocabStories');
-    btn.innerHTML = '❓ <span class="btn-lbl">Hướng dẫn</span>';
-    btn.addEventListener('click', startTour);
-    const collapseBtn = document.getElementById('collapseMenuBtn');
-    utils.insertBefore(btn, collapseBtn || null);
-  }
-
-  window.addEventListener('resize', () => { if (active) positionStep(STEPS[idx]); });
-  window.addEventListener('scroll', () => { if (active) positionStep(STEPS[idx]); }, { passive: true });
-  document.addEventListener('keydown', (e) => {
-    if (!active) return;
-    if (e.key === 'Escape') { e.preventDefault(); closeTour(); }
-    else if (e.key === 'ArrowRight') { e.preventDefault(); if (idx < STEPS.length - 1) { idx++; renderStep(); } else { closeTour(); } }
-    else if (e.key === 'ArrowLeft') { e.preventDefault(); if (idx > 0) { idx--; renderStep(); } }
-  });
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', injectLauncher);
-  } else {
-    injectLauncher();
-  }
-})();
-</script>
-<!-- ================= END INTERACTIVE TOUR MODULE ================= -->
-<!-- Isolated In-App Browser (Zalo/FB) Helper — Zero Regression -->
-<script>
-(function () {
-  const ua = navigator.userAgent || '';
-  const params = new URLSearchParams(window.location.search);
-
-  // Phát hiện trình duyệt nhúng trong Zalo, Facebook, Messenger, Instagram, TikTok, Line
-  const isZalo = /Zalo/i.test(ua) || params.has('zarsrc') || params.has('utm_source') && /zalo/i.test(params.get('utm_source') || '');
-  const isOtherInApp = /FBAN|FBAV|Instagram|Line\/|MicroMessenger|BytedanceWebview|TikTok/i.test(ua);
-  if (!isZalo && !isOtherInApp) return;
-
-  const isIOS = /iPhone|iPad|iPod/i.test(ua);
-  const isAndroid = /Android/i.test(ua);
-  const cleanUrl = window.location.origin + window.location.pathname;
-  const appName = isZalo ? 'Zalo' : 'ứng dụng';
-
-  const style = document.createElement('style');
-  style.textContent = `
-    .vs-inapp-banner {
-      position: fixed; top: 0; left: 0; right: 0; z-index: 99999;
-      background: #1e293b; color: #f8fafc;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      padding: 12px 14px; box-shadow: 0 4px 16px rgba(0,0,0,0.22);
-      display: flex; flex-direction: column; gap: 8px;
-      border-bottom: 2px solid #f59e0b;
-    }
-    .vs-inapp-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-    .vs-inapp-text { font-size: 13px; line-height: 1.45; }
-    .vs-inapp-text strong { color: #fde68a; }
-    .vs-inapp-close {
-      background: transparent; border: none; color: #94a3b8;
-      font-size: 20px; line-height: 1; padding: 0 4px; cursor: pointer;
-    }
-    .vs-inapp-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-    .vs-inapp-btn {
-      border: none; border-radius: 8px; padding: 7px 12px;
-      font-size: 12.5px; font-weight: 600; cursor: pointer; text-decoration: none;
-    }
-    .vs-inapp-btn-primary { background: #3b82f6; color: #fff; }
-    .vs-inapp-btn-secondary { background: #334155; color: #f1f5f9; }
-  `;
-  document.head.appendChild(style);
-
-  const guide = isIOS
-    ? `Bấm dấu <strong>⋯</strong> ở góc trên bên phải → chọn <strong>Mở bằng Safari</strong> để đăng nhập Google.`
-    : `Bấm dấu <strong>⋮ / ⋯</strong> ở góc trên bên phải → chọn <strong>Mở bằng trình duyệt (Chrome)</strong> để đăng nhập Google.`;
-
-  const banner = document.createElement('div');
-  banner.className = 'vs-inapp-banner';
-  banner.setAttribute('role', 'alert');
-
-  const androidChromeBtn = isAndroid
-    ? `<a class="vs-inapp-btn vs-inapp-btn-primary" href="intent://${cleanUrl.replace(/^https?:\/\//, '')}#Intent;scheme=https;package=com.android.chrome;end">Mở bằng Chrome</a>`
-    : '';
-
-  banner.innerHTML = `
-    <div class="vs-inapp-row">
-      <div class="vs-inapp-text">
-        Bạn đang mở từ <strong>${appName}</strong> (Google chặn đăng nhập tại đây).<br/>
-        ${guide}
-      </div>
-      <button class="vs-inapp-close" type="button" aria-label="Đóng">×</button>
-    </div>
-    <div class="vs-inapp-actions">
-      ${androidChromeBtn}
-      <button class="vs-inapp-btn ${isAndroid ? 'vs-inapp-btn-secondary' : 'vs-inapp-btn-primary'}" type="button" data-vs-copy>
-        Sao chép link để dán vào ${isIOS ? 'Safari' : 'Chrome'}
-      </button>
-    </div>
-  `;
-
-  banner.querySelector('.vs-inapp-close').addEventListener('click', () => banner.remove());
-
-  const copyBtn = banner.querySelector('[data-vs-copy]');
-  copyBtn.addEventListener('click', () => {
-    const done = () => {
-      copyBtn.textContent = 'Đã sao chép link ✓';
-      setTimeout(() => {
-        copyBtn.textContent = `Sao chép link để dán vào ${isIOS ? 'Safari' : 'Chrome'}`;
-      }, 2200);
-    };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(cleanUrl).then(done).catch(() => fallbackCopy(cleanUrl, done));
-    } else {
-      fallbackCopy(cleanUrl, done);
-    }
-  });
-
-  function fallbackCopy(text, cb) {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    try { document.execCommand('copy'); } catch (e) {}
-    ta.remove();
-    cb();
-  }
-
-  document.body.appendChild(banner);
-})();
-</script>
 </body>
-  </html>
+</html>
