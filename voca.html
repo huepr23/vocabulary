@@ -1832,7 +1832,8 @@ body:not(.is-admin) #footerBackup,
 body:not(.is-admin) .aisum-gear-btn,
 body:not(.is-admin) #gsGemDetails,
 body:not(.is-admin) #gsOpenKeyLink,
-body:not(.is-admin) #aisumOpenKeyFromErr {
+body:not(.is-admin) #aisumOpenKeyFromErr,
+body:not(.is-admin) #ytKeyDetails {
   display: none !important;
 }
 @media (max-width: 600px) {
@@ -2629,8 +2630,19 @@ function dwWrite(k, v, pid) {
   const target = safeUserId(pid || ACTIVE_PROFILE_ID);
   if (!target) return;
   const fullK = dwProfKey(k, target);
-  __PROF_MEM[fullK] = JSON.parse(JSON.stringify(v));
-  try { localStorage.setItem(fullK, JSON.stringify(v)); } catch (e) {}
+  const serialized = JSON.stringify(v);
+  __PROF_MEM[fullK] = JSON.parse(serialized);
+  try {
+    localStorage.setItem(fullK, serialized);
+  } catch (e) {
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const key = localStorage.key(i);
+        if (key && key.startsWith('vocabstories_data_')) localStorage.removeItem(key);
+      }
+      localStorage.setItem(fullK, serialized);
+    } catch (e2) {}
+  }
 }
 </script>
 <script>
@@ -5291,6 +5303,7 @@ function Read(){
       ${S.days.map((d,i)=>{const u=S.unit||'Part';const lbl=new RegExp('^'+u+'\b','i').test(d)?d:`${u} ${i+1} · ${d}`;return `<option value="${i+1}"${dayF===i+1?' selected':''}>${esc(lbl)}</option>`;}).join('')}
     </select>
   </div>`:'';
+  if(typeof window.__ytMiniPlayerCleanup === 'function') { try { window.__ytMiniPlayerCleanup(); } catch(e){} }
   const prevYtFrame=$('#readYtIframe');
   if(prevYtFrame) { try { prevYtFrame.src=''; } catch(e){} }
   const ytId = (S && typeof S.youtubeId === 'string' && /^[A-Za-z0-9_-]{11}$/.test(S.youtubeId)) ? S.youtubeId : '';
@@ -5300,10 +5313,21 @@ function Read(){
             <span class="read-yt-label">▶️ YouTube Video</span>
             <button type="button" class="btn ghost sm-btn" id="readYtToggleBtn" aria-expanded="true">Hide Video</button>
           </div>
-          <div class="read-yt-frame" id="readYtFrameBox">
-            ${canEmbedYt
-              ? `<iframe id="readYtIframe" src="https://www.youtube.com/embed/${esc(ytId)}?rel=0" title="${esc(S.title)} — YouTube video" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen loading="lazy"></iframe>`
-              : `<a class="yt-thumb-fallback" href="https://www.youtube.com/watch?v=${esc(ytId)}" target="_blank" rel="noopener noreferrer"><img src="https://i.ytimg.com/vi/${esc(ytId)}/hqdefault.jpg" alt="${esc(S.title)}"><span class="yt-thumb-play">▶ Watch on YouTube</span><span class="yt-thumb-note">Inline YouTube player activates on localhost / Vercel (blocked in sandbox preview)</span></a>`}
+          <div class="video-slot" id="readYtFrameBox">
+            <div class="video-float-box" id="readYtFloatBox">
+              <div class="float-bar" id="readYtFloatBar">
+                <span class="float-bar-title">🎬 Mini Player</span>
+                <div class="float-bar-actions">
+                  <button type="button" class="float-bar-btn" id="readYtScrollBackBtn" title="Scroll back to video" aria-label="Scroll back to video">⬆</button>
+                  <button type="button" class="float-bar-btn" id="readYtDismissBtn" title="Close mini player" aria-label="Close mini player">✕</button>
+                </div>
+              </div>
+              <div class="video-aspect">
+                ${canEmbedYt
+                  ? `<iframe id="readYtIframe" src="https://www.youtube.com/embed/${esc(ytId)}?rel=0" title="${esc(S.title)} — YouTube video" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen loading="lazy"></iframe>`
+                  : `<a class="yt-thumb-fallback" href="https://www.youtube.com/watch?v=${esc(ytId)}" target="_blank" rel="noopener noreferrer"><img src="https://i.ytimg.com/vi/${esc(ytId)}/hqdefault.jpg" alt="${esc(S.title)}"><span class="yt-thumb-play">▶ Watch on YouTube</span><span class="yt-thumb-note">Inline YouTube player activates on localhost / Vercel (blocked in sandbox preview)</span></a>`}
+              </div>
+            </div>
           </div>
         </div>` : '';
   $('#panel').innerHTML=`<div class="read-studio">
@@ -5352,8 +5376,10 @@ function Read(){
       ytBox.hidden = collapsed;
       ytToggle.textContent = collapsed ? 'Show Video' : 'Hide Video';
       ytToggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      if(collapsed && typeof window.__ytMiniPlayerUnfloat === 'function') window.__ytMiniPlayerUnfloat(true);
     };
   }
+  if(ytBox && typeof window.__initYtMiniPlayer === 'function') window.__initYtMiniPlayer();
   const editStoriesBtn=$('#readEditStoriesBtn'); if(editStoriesBtn) editStoriesBtn.onclick=()=>window.__openEditStories&&window.__openEditStories(sid, dayF ? dayF-1 : 0);
   const delStoryBtn=$('#readDelStoryBtn'); if(delStoryBtn) delStoryBtn.onclick=()=>window.__confirmDeleteStory&&window.__confirmDeleteStory(sid);
   const delPartBtn=$('#readDelPartBtn'); if(delPartBtn && dayF) delPartBtn.onclick=()=>window.__confirmDeletePart&&window.__confirmDeletePart(sid, dayF-1);
@@ -7245,6 +7271,20 @@ function Library(){
   // Per-user cache helpers (Cache-First + Timestamp-Gated Smart Sync)
   const cacheDataKey = pid => 'vocabstories_data_' + safeProfileId(pid);
   const cacheTsKey = pid => 'vocabstories_lastUpdated_' + safeProfileId(pid);
+  const dirtyKey = pid => 'vocabstories_dirty_' + safeProfileId(pid);
+  const isLocalDirty = pid => {
+    const sid = safeProfileId(pid);
+    if(!sid) return false;
+    try { return localStorage.getItem(dirtyKey(sid)) === '1'; } catch(e){ return false; }
+  };
+  const setLocalDirty = (pid, dirty) => {
+    const sid = safeProfileId(pid);
+    if(!sid) return;
+    try {
+      if(dirty) localStorage.setItem(dirtyKey(sid), '1');
+      else localStorage.removeItem(dirtyKey(sid));
+    } catch(e){}
+  };
   const readLocalCache = pid => {
     let ts = 0, hasData = false;
     const sid = safeProfileId(pid);
@@ -7260,7 +7300,7 @@ function Library(){
     if(!sid) return;
     const numTs = Number(ts) || Date.now();
     try { localStorage.setItem(cacheTsKey(sid), String(numTs)); } catch(e){}
-    try { if(data && typeof data === 'object') localStorage.setItem(cacheDataKey(sid), JSON.stringify(data)); } catch(e){}
+    try { if(data && typeof data === 'object') localStorage.setItem(cacheDataKey(sid), '1'); } catch(e){}
   };
   const snapshotSig = (pid, body) => JSON.stringify([
     pid, body.ticks, body.mastered, body.missed, body.cards, body.families, body.removed,
@@ -7588,7 +7628,10 @@ function Library(){
         }
         lastSent = sig;
         writeLocalCache(pid, body, ts);
+        setLocalDirty(pid, false);
         console.log(`[Sync - ${profileLabel(pid)}] Atomic update saved to Firebase (lastUpdated=${ts})`);
+      } else {
+        setLocalDirty(pid, false);
       }
       setSyncBadge('Synced', 'ok', 'Synced');
       if(manual) setStatus('Connected! Your Google account is now synced in real time.', true);
@@ -7618,7 +7661,8 @@ function Library(){
         if(mRes.ok) serverTs = Number(await mRes.json()) || 0;
       }
       if(pid !== ACTIVE_PROFILE_ID) return;
-      if(!manual && serverTs > 0 && localCache.hasData && localCache.ts > 0 && serverTs <= localCache.ts){
+      const localDirty = isLocalDirty(pid);
+      if(!manual && !localDirty && serverTs > 0 && localCache.hasData && localCache.ts > 0 && serverTs <= localCache.ts){
         lastSent = snapshotSig(pid, buildSnapshot());
         setSyncBadge('Synced', 'ok', 'Synced');
         console.log(`[Sync - ${label}] Cache is up to date (lastUpdated=${serverTs}, 0 KB downloaded)`);
@@ -7628,7 +7672,14 @@ function Library(){
       const data = await fetchFreshProfile(pid, serverTs, true);
       if(pid !== ACTIVE_PROFILE_ID) return;
       const hasAnyData = Object.keys(ticks).length > 0 || MYCARDS.length > 0 || missed.size > 0 || READ_HLS.length > 0 || USER_DOCS.length > 0;
+      const remoteDocIds = new Set(
+        (data && Array.isArray(data.userDocs) ? data.userDocs : (data && data.userDocs && typeof data.userDocs === 'object' ? Object.values(data.userDocs) : []))
+          .filter(Boolean).map(d => d.id)
+      );
+      const hasUnsyncedLocalDocs = USER_DOCS.some(d => d && !d.del && d.id && !remoteDocIds.has(d.id));
       if(manual){
+        await pushCloud(true, pid);
+      } else if(localDirty || hasUnsyncedLocalDocs){
         await pushCloud(true, pid);
       } else if(data && typeof data === 'object'){
         if(!serverTs && metaEp){
@@ -7653,11 +7704,13 @@ function Library(){
   window.__attachProfileSync = (pid) => { lastSent = ''; pullAndSync(false); };
   window.__queueSync = () => {
     if(!ACTIVE_PROFILE_ID || isApplyingRemote || !endpointFor(loadCfg())) return;
+    setLocalDirty(ACTIVE_PROFILE_ID, true);
     clearTimeout(syncTimer);
     syncTimer = setTimeout(() => pushCloud(false), 800);
   };
   window.__pushCloudNow = () => {
     if(!ACTIVE_PROFILE_ID || isApplyingRemote || !endpointFor(loadCfg())) return Promise.resolve();
+    setLocalDirty(ACTIVE_PROFILE_ID, true);
     clearTimeout(syncTimer);
     return pushCloud(false);
   };
@@ -11445,19 +11498,125 @@ start(mode);
   font: 700 13px var(--body);
   color: var(--fg);
 }
-.read-yt-frame {
+.video-slot {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: var(--sunk, rgba(0, 0, 0, 0.06));
+}
+.video-slot[hidden] { display: none !important; }
+.video-float-box {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+.video-aspect {
   position: relative;
   width: 100%;
   aspect-ratio: 16 / 9;
   background: #000;
+  overflow: hidden;
 }
-.read-yt-frame[hidden] { display: none !important; }
-.read-yt-frame iframe {
+.video-aspect iframe {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   border: 0;
+}
+.float-bar {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--surface, #fff);
+  color: var(--fg, #1f2937);
+  border-bottom: 1px solid var(--line, rgba(0, 0, 0, 0.1));
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+.float-bar-title {
+  font: 700 12px var(--body);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.float-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.float-bar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid var(--line, rgba(0, 0, 0, 0.14));
+  background: var(--bg-subtle, rgba(0, 0, 0, 0.04));
+  color: var(--fg, #1f2937);
+  font: 700 12px/1 var(--body);
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+.float-bar-btn:hover {
+  border-color: var(--accent, #be185d);
+  color: var(--accent, #be185d);
+  background: var(--accent-soft, rgba(190, 24, 93, 0.08));
+}
+.video-float-box.is-floating .float-bar {
+  display: flex;
+}
+.video-float-box.is-dragging iframe {
+  pointer-events: none;
+}
+@media (min-width: 769px) {
+  .video-float-box.is-floating {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    width: 340px;
+    height: auto;
+    z-index: 999;
+    border-radius: 14px;
+    overflow: hidden;
+    background: var(--surface, #fff);
+    border: 1.5px solid var(--line, rgba(0, 0, 0, 0.14));
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
+  }
+  .video-float-box.is-floating .float-bar {
+    cursor: grab;
+  }
+  .video-float-box.is-floating.is-dragging .float-bar {
+    cursor: grabbing;
+  }
+}
+@media (max-width: 768px) {
+  .video-float-box.is-floating {
+    position: fixed;
+    top: env(safe-area-inset-top, 0px);
+    left: 0;
+    right: 0;
+    bottom: auto;
+    width: 100%;
+    height: auto;
+    z-index: 999;
+    border-radius: 0;
+    overflow: hidden;
+    background: var(--surface, #fff);
+    border-bottom: 1.5px solid var(--line, rgba(0, 0, 0, 0.16));
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
+  }
+  .video-float-box.is-floating .video-aspect {
+    max-height: 30vh;
+    width: 100%;
+  }
 }
 .yt-modal-card {
   max-width: 640px;
@@ -11826,9 +11985,14 @@ start(mode);
 
     const apiKey = getConfiguredGeminiKey();
     if (!apiKey) {
-      if (keyDetails) keyDetails.open = true;
-      if (keyInput) keyInput.focus();
-      setSt('Please paste your Gemini API key in the 🔑 Gemini API Key box above and click "Save Key" first.', false);
+      const canEditKey = typeof window.isAdminUser === 'function' ? window.isAdminUser() : false;
+      if (canEditKey) {
+        if (keyDetails) keyDetails.open = true;
+        if (keyInput) keyInput.focus();
+        setSt('Please paste your Gemini API key in the 🔑 Gemini API Key box above and click "Save Key" first.', false);
+      } else {
+        setSt('Gemini API key is not configured on this device yet.', false);
+      }
       return;
     }
 
@@ -11942,20 +12106,200 @@ start(mode);
       u: now
     };
 
-    if (typeof window.__addUserDocLive === 'function') {
-      window.__addUserDocLive(doc);
-    }
-    closeModal();
     try {
       if (typeof readStory !== 'undefined') readStory = doc.storyId;
       if (typeof store !== 'undefined' && store.set) {
         store.set('readStory', doc.storyId);
         store.set('scope', doc.storyId + ':all');
       }
+    } catch (e) {}
+    if (typeof window.__addUserDocLive === 'function') {
+      window.__addUserDocLive(doc);
+    }
+    closeModal();
+    try {
       const sc = document.getElementById('scopeSel');
       if (sc) sc.value = doc.storyId + ':all';
       if (typeof start === 'function') start('read');
     } catch (e) {}
+  };
+
+  // ---------- Floating Mini-Player Controller (IntersectionObserver + Desktop Pointer Drag) ----------
+  let activeCleanup = null;
+
+  window.__ytMiniPlayerCleanup = () => {
+    if (typeof activeCleanup === 'function') {
+      const fn = activeCleanup;
+      activeCleanup = null;
+      fn();
+    }
+    window.__ytMiniPlayerUnfloat = null;
+  };
+
+  window.__initYtMiniPlayer = () => {
+    window.__ytMiniPlayerCleanup();
+
+    const slot = document.getElementById('readYtFrameBox');
+    const floatBox = document.getElementById('readYtFloatBox');
+    const floatBar = document.getElementById('readYtFloatBar');
+    const scrollBackBtn = document.getElementById('readYtScrollBackBtn');
+    const dismissBtn = document.getElementById('readYtDismissBtn');
+    if (!slot || !floatBox || !floatBar) return;
+
+    let isDismissed = false;
+    let isDragging = false;
+    let dragPointerId = null;
+    let offsetX = 0;
+    let offsetY = 0;
+
+    const clearInlinePos = () => {
+      floatBox.style.left = '';
+      floatBox.style.top = '';
+      floatBox.style.right = '';
+      floatBox.style.bottom = '';
+    };
+
+    const unfloatVideo = (resetDismiss = false) => {
+      isDragging = false;
+      dragPointerId = null;
+      floatBox.classList.remove('is-floating', 'is-dragging');
+      clearInlinePos();
+      if (resetDismiss) isDismissed = false;
+    };
+
+    window.__ytMiniPlayerUnfloat = unfloatVideo;
+
+    const clampFloatPos = (left, top) => {
+      const margin = 8;
+      const boxW = floatBox.offsetWidth || 340;
+      const boxH = floatBox.offsetHeight || 220;
+      const maxLeft = Math.max(margin, window.innerWidth - boxW - margin);
+      const maxTop = Math.max(margin, window.innerHeight - boxH - margin);
+      return {
+        left: Math.min(maxLeft, Math.max(margin, left)),
+        top: Math.min(maxTop, Math.max(margin, top))
+      };
+    };
+
+    const onScrollBack = () => {
+      if (!slot.isConnected) return;
+      slot.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    };
+
+    const onDismiss = () => {
+      isDismissed = true;
+      unfloatVideo(false);
+    };
+
+    if (scrollBackBtn) scrollBackBtn.addEventListener('click', onScrollBack);
+    if (dismissBtn) dismissBtn.addEventListener('click', onDismiss);
+
+    const onPointerDown = (e) => {
+      if (window.innerWidth <= 768) return;
+      if (!floatBox.classList.contains('is-floating')) return;
+      if (e.target && e.target.closest('button')) return;
+      if (e.button !== undefined && e.button !== 0) return;
+
+      e.preventDefault();
+      const rect = floatBox.getBoundingClientRect();
+      isDragging = true;
+      dragPointerId = e.pointerId;
+      offsetX = e.clientX - rect.left;
+      offsetY = e.clientY - rect.top;
+      floatBox.classList.add('is-dragging');
+      floatBox.style.left = rect.left + 'px';
+      floatBox.style.top = rect.top + 'px';
+      floatBox.style.right = 'auto';
+      floatBox.style.bottom = 'auto';
+      try { floatBar.setPointerCapture(e.pointerId); } catch (err) {}
+    };
+
+    const onPointerMove = (e) => {
+      if (!isDragging || e.pointerId !== dragPointerId) return;
+      const pos = clampFloatPos(e.clientX - offsetX, e.clientY - offsetY);
+      floatBox.style.left = pos.left + 'px';
+      floatBox.style.top = pos.top + 'px';
+      floatBox.style.right = 'auto';
+      floatBox.style.bottom = 'auto';
+    };
+
+    const endDrag = (e) => {
+      if (!isDragging) return;
+      if (e && dragPointerId !== null && e.pointerId !== dragPointerId) return;
+      const pid = dragPointerId;
+      isDragging = false;
+      dragPointerId = null;
+      floatBox.classList.remove('is-dragging');
+      if (pid !== null) {
+        try {
+          if (floatBar.hasPointerCapture && floatBar.hasPointerCapture(pid)) {
+            floatBar.releasePointerCapture(pid);
+          }
+        } catch (err) {}
+      }
+    };
+
+    const onResize = () => {
+      if (!slot.isConnected) {
+        window.__ytMiniPlayerCleanup();
+        return;
+      }
+      if (!floatBox.classList.contains('is-floating')) return;
+      if (window.innerWidth <= 768) {
+        clearInlinePos();
+      } else if (floatBox.style.left && floatBox.style.top) {
+        const curLeft = parseFloat(floatBox.style.left);
+        const curTop = parseFloat(floatBox.style.top);
+        if (!Number.isNaN(curLeft) && !Number.isNaN(curTop)) {
+          const pos = clampFloatPos(curLeft, curTop);
+          floatBox.style.left = pos.left + 'px';
+          floatBox.style.top = pos.top + 'px';
+        }
+      }
+    };
+
+    floatBar.addEventListener('pointerdown', onPointerDown);
+    floatBar.addEventListener('pointermove', onPointerMove);
+    floatBar.addEventListener('pointerup', endDrag);
+    floatBar.addEventListener('pointercancel', endDrag);
+    window.addEventListener('resize', onResize, { passive: true });
+
+    let observer = null;
+    if (typeof IntersectionObserver === 'function') {
+      observer = new IntersectionObserver((entries) => {
+        if (!slot.isConnected) {
+          window.__ytMiniPlayerCleanup();
+          return;
+        }
+        const entry = entries[0];
+        if (!entry) return;
+        if (slot.hidden || slot.offsetParent === null) {
+          unfloatVideo(false);
+          return;
+        }
+        if (entry.isIntersecting) {
+          unfloatVideo(true);
+        } else if (entry.boundingClientRect.top < 0 && !isDismissed) {
+          floatBox.classList.add('is-floating');
+        }
+      }, { threshold: 0.15 });
+      observer.observe(slot);
+    }
+
+    activeCleanup = () => {
+      if (observer) {
+        try { observer.disconnect(); } catch (e) {}
+        observer = null;
+      }
+      if (scrollBackBtn) scrollBackBtn.removeEventListener('click', onScrollBack);
+      if (dismissBtn) dismissBtn.removeEventListener('click', onDismiss);
+      floatBar.removeEventListener('pointerdown', onPointerDown);
+      floatBar.removeEventListener('pointermove', onPointerMove);
+      floatBar.removeEventListener('pointerup', endDrag);
+      floatBar.removeEventListener('pointercancel', endDrag);
+      window.removeEventListener('resize', onResize);
+      unfloatVideo(true);
+    };
   };
 })();
 </script>
