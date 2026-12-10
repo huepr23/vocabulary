@@ -3356,6 +3356,7 @@ function Cards(p){
     if(pHear) pHear.onclick=()=>say(spoken(it.w));
     if(pChk) pChk.onclick=e=>{if(e){e.preventDefault();e.stopPropagation();}window.__checkFlashPron&&window.__checkFlashPron(it, pChk, pOut, {cardId:it.id, idx:i, scrollY:window.scrollY});};
     const gOne=$('#genImgBtn'), gAll=$('#genStoryImgs'), gMsg=$('#imgGenMsg'), rBtn=$('#retryImgBtn');
+    if(order!=='noimg' && window.__preloadArt) window.__preloadArt(it, deck[i+1]);
     const curImgSt=imgState.get(it.id);
     if(gOne && curImgSt && curImgSt.status==='loading'){
       gOne.disabled=true; gOne.textContent='🎨 Generating…';
@@ -7014,8 +7015,9 @@ Strict visual accuracy rules:
 2. Concrete words (nouns, objects, physical actions): depict the exact object or action directly and unmistakably.
 3. Abstract words or time-related concepts (e.g. "Monday", "honest", "mitigate"): depict an intuitive, memorable visual metaphor (e.g. for "Monday", draw a desk calendar with the first column highlighted next to a steaming morning coffee mug and a ringing alarm clock; for "honest", draw a clear crystal or balanced scale with a warm open hand; for "mitigate", draw a curved shield softening storm waves).
 4. STRICT NO-TEXT RULE: ABSOLUTELY NO text, NO letters, NO words, NO digits, NO <text> or <tspan> tags anywhere inside the SVG so the image never gives away the answer.
-5. Clean, flat minimalist vector art with viewBox="0 0 240 140", a soft pastel background <rect width="240" height="140" .../>, and at most 18 clean vector shapes (<rect>, <circle>, <ellipse>, <path>, <polygon>, <line>).
-6. No external URLs, no <script>, no <image>, no Base64 data.`;
+5. Clean, flat minimalist vector art with viewBox="0 0 240 140", a soft pastel background <rect width="240" height="140" .../>, and at most 12 clean vector shapes (<rect>, <circle>, <ellipse>, <path>, <polygon>, <line>).
+6. No external URLs, no <script>, no <image>, no Base64 data.
+7. Keep svgCode COMPACT (under about 1800 characters): no gradients, no filters, short path data, minimal decimals.`;
 
       const temp=(prevScene || attempt>0)?0.85:0.45;
       const race=ctrl||new AbortController();
@@ -7042,10 +7044,13 @@ Strict visual accuracy rules:
         const models=['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.1-flash-lite'];
         for(const mdl of models){
           try{
-            const r=await fetchTO(`https://generativelanguage.googleapis.com/v1beta/models/${mdl}:generateContent?key=`+encodeURIComponent(gKey),{
+            const callG=(fast)=>fetchTO(`https://generativelanguage.googleapis.com/v1beta/models/${mdl}:generateContent?key=`+encodeURIComponent(gKey),{
               method:'POST', headers:{'Content-Type':'application/json'},
-              body:JSON.stringify({contents:[{parts:[{text:prompt}]}], generationConfig:{responseMimeType:'application/json', temperature:temp}})
+              body:JSON.stringify({contents:[{parts:[{text:prompt}]}], generationConfig:{responseMimeType:'application/json', temperature:temp, ...(fast?{thinkingConfig:{thinkingLevel:'minimal'}}:{})}})
             }, 9000);
+            // Minimal thinking = much faster for a simple drawing task; fall back if this model rejects the field
+            let r=await callG(true);
+            if(r.status===400) r=await callG(false);
             if(r.ok){
               const d=await r.json();
               const txt=d&&d.candidates&&d.candidates[0]&&d.candidates[0].content&&d.candidates[0].content.parts&&d.candidates[0].content.parts[0]&&d.candidates[0].content.parts[0].text;
@@ -7147,6 +7152,29 @@ Strict visual accuracy rules:
     return { type:'img', dataUrl, scene:'Photo for '+term, credit, page: info.descriptionurl||'' };
   };
 
+  // ---- Background pre-generation: art for the current + next card is drawn BEFORE the learner clicks ----
+  const PRELOAD=new Map(); // cardId -> {status:'loading'|'ready'|'error', promise, visual, ts}
+  const PRELOAD_MAX=6, PRELOAD_RETRY_MS=60000;
+  const hasAiKey=()=>{ try{ return !!((localStorage.getItem('dw_groq_key')||localStorage.getItem('dw_gemini_key')||localStorage.getItem('vocabstories_gemini_api_key')||'').trim()); }catch(e){ return false; } };
+  const startPreload=(it)=>{
+    const cur=PRELOAD.get(it.id);
+    if(cur && (cur.status!=='error' || Date.now()-cur.ts<PRELOAD_RETRY_MS)) return;
+    while(PRELOAD.size>=PRELOAD_MAX){ PRELOAD.delete(PRELOAD.keys().next().value); }
+    const e={status:'loading', visual:null, promise:null, ts:Date.now()};
+    e.promise=tryGeminiSvg(it, 0, '').then(v=>{ e.status='ready'; e.visual=v; }).catch(()=>{ e.status='error'; e.ts=Date.now(); });
+    PRELOAD.set(it.id, e);
+  };
+  window.__preloadArt=async(...items)=>{
+    try{
+      if(!hasAiKey()) return;
+      for(const it of items){
+        if(!it) continue;
+        if(await window.__cardHasSavedImage(it)) continue;   // already has a picture
+        startPreload(it);
+      }
+    }catch(e){}
+  };
+
   const genCount=new Map();
   window.__genWordSvg=async(it, allowAi=true, deferSync=false, forceNew=false)=>{
     const prev=genCount.get(it.id)||0;
@@ -7154,7 +7182,14 @@ Strict visual accuracy rules:
     const prevScene=(existing && typeof existing==='object' && typeof existing.scene==='string') ? existing.scene.trim() : '';
     const attempt=(prev===0 && !!existing && forceNew) ? 1 : prev;
     genCount.set(it.id, attempt+1);
-    const visual=await tryGeminiSvg(it, attempt, forceNew ? prevScene : '');
+    let visual=null;
+    const pre0=PRELOAD.get(it.id);
+    if(!forceNew && pre0){           // first picture of this card: use the art prepared in the background
+      if(pre0.status==='loading') await pre0.promise;
+      if(pre0.status==='ready') visual=pre0.visual;
+      PRELOAD.delete(it.id);
+    }
+    if(!visual) visual=await tryGeminiSvg(it, attempt, forceNew ? prevScene : '');
     await saveCardImageIncremental(it.id, visual);
     it.noImg=false;
     clearNoImg(it.id);
