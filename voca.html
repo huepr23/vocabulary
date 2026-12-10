@@ -667,6 +667,17 @@ select {
 .artbox.sm { width: 180px; }
 .artbox svg { display: block; width: 100%; height: auto; }
 .artbox img.art-svg-img { display: block; width: 100%; aspect-ratio: 240 / 140; object-fit: cover; }
+.artbox.art-state {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  min-height: 120px; flex-shrink: 0; padding: 14px 12px; box-sizing: border-box;
+  text-align: center; background: var(--sunk); color: var(--muted); font-size: 13px; line-height: 1.4;
+}
+.artbox.art-state .art-spin {
+  width: 22px; height: 22px; border: 2.5px solid var(--line); border-top-color: var(--accent);
+  border-radius: 50%; animation: artSpin .75s linear infinite;
+}
+@keyframes artSpin { to { transform: rotate(360deg); } }
+.artbox.art-error { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); color: var(--bad); }
 .inspector-card .artbox, .sh-in .artbox { justify-self: start; }
 .photo { margin: 0; display: grid; gap: 3px; justify-items: center; max-width: 100%; }
 .photo img { display: block; width: 240px; max-width: 100%; max-height: 200px; object-fit: cover; border-radius: 12px; border: 1px solid var(--line); }
@@ -2562,6 +2573,58 @@ window.__withAuthToken = async (url) => {
   const token = await window.__getAuthIdToken(false);
   if (!token) return url;
   return url + (url.includes('?') ? '&' : '?') + 'auth=' + encodeURIComponent(token);
+};
+let __sharedKeyPublished = false;
+const __sharedGeminiKeyUrl = () => {
+  const base = String(firebaseConfig.databaseURL || '').trim().replace(/\/+$/, '');
+  return /^https:\/\//i.test(base) ? `${base}/appConfig/geminiApiKey.json` : null;
+};
+window.__syncSharedGeminiKey = async (key) => {
+  try {
+    if (!isAdminUser()) return false;
+    const u = window.__CURRENT_AUTH_USER;
+    if (!u || u.isLocalPreview) return false;
+    const ep = __sharedGeminiKeyUrl();
+    if (!ep) return false;
+    const clean = String(key || '').trim();
+    const authUrl = await window.__withAuthToken(ep);
+    const res = await fetch(authUrl, {
+      method: clean ? 'PUT' : 'DELETE',
+      headers: clean ? { 'Content-Type': 'application/json' } : undefined,
+      body: clean ? JSON.stringify({ key: clean, updatedAt: Date.now() }) : undefined
+    });
+    if (res.ok) __sharedKeyPublished = !!clean;
+    return res.ok;
+  } catch (e) {
+    return false;
+  }
+};
+window.__ensureSharedGeminiKey = async (forceRefresh = false) => {
+  let localKey = '';
+  try {
+    localKey = (localStorage.getItem('dw_gemini_key') || localStorage.getItem('vocabstories_gemini_api_key') || '').trim();
+  } catch (e) {}
+  if (localKey && isAdminUser() && !__sharedKeyPublished) {
+    window.__syncSharedGeminiKey(localKey);
+  }
+  if (localKey && !forceRefresh) return localKey;
+  try {
+    const ep = __sharedGeminiKeyUrl();
+    if (!ep) return localKey;
+    const authUrl = await window.__withAuthToken(ep);
+    const res = await fetch(authUrl);
+    if (!res.ok) return localKey;
+    const data = await res.json();
+    const shared = (typeof data === 'string' ? data : (data && typeof data.key === 'string' ? data.key : '')).trim();
+    if (shared) {
+      try {
+        localStorage.setItem('dw_gemini_key', shared);
+        localStorage.setItem('vocabstories_gemini_api_key', shared);
+      } catch (e) {}
+      return shared;
+    }
+  } catch (e) {}
+  return localKey;
 };
 
 let ACTIVE_PROFILE_ID = '';
@@ -4858,12 +4921,22 @@ Object.assign(C5T4SC, {
 const renderSavedSvgImg=(entry, altWord)=>{
   if(!entry) return '';
   let code = '';
+  let dataUrl = '';
   let alt = altWord || '';
   if(typeof entry === 'string'){
-    code = entry.trim();
-  } else if(typeof entry === 'object' && entry.type === 'svg' && typeof entry.code === 'string'){
-    code = entry.code.trim();
+    const s = entry.trim();
+    if(/^data:image\/(webp|jpeg|jpg|png);base64,/i.test(s)) dataUrl = s;
+    else code = s;
+  } else if(typeof entry === 'object'){
     if(entry.scene) alt = String(entry.scene);
+    if(entry.type === 'img' && typeof entry.dataUrl === 'string' && /^data:image\/(webp|jpeg|jpg|png);base64,/i.test(entry.dataUrl.trim())){
+      dataUrl = entry.dataUrl.trim();
+    } else if(entry.type === 'svg' && typeof entry.code === 'string'){
+      code = entry.code.trim();
+    }
+  }
+  if(dataUrl){
+    return `<img class="art-svg-img" src="${dataUrl}" alt="${esc(alt)}" loading="lazy">`;
   }
   if(!code || !/^<svg\b/i.test(code) || /<script|on\w+\s*=|javascript:|<foreignObject/i.test(code)) return '';
   if(!/\bxmlns=/i.test(code)) code = code.replace(/^<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
@@ -5603,7 +5676,27 @@ function Cards(p){
     if(typeRes==='ok')return `<span class="ok">✓ Correct! “${esc(cap(shown(it)))}”</span>`;
     const goal=norm(shown(it));let h='';for(let k=0;k<Math.max(t.length,goal.length);k++){const c=t[k]??'';h+=c?`<i class="${c===goal[k]?'g':'r'}">${c===' '?'&nbsp;':esc(c)}</i>`:'';}
     return `<span class="bad">✗ Not quite.</span> You typed: <span class="lt">${h||'—'}</span><br>Correct: <b class="lt">${esc(cap(shown(it)))}</b> · type it again to practise.`;}
-  const cpic=(it,sm)=>order==='noimg'?'':pic(it,sm);
+  const imgState=new Map();
+  const flashCardPic=(it,sm)=>{
+    const st=imgState.get(it.id);
+    if(st&&st.status==='loading'){
+      return `<div class="artbox art-state${sm?' sm':''}" role="status" aria-live="polite"><div class="art-spin" aria-hidden="true"></div><span>Generating illustration…</span></div>`;
+    }
+    if(st&&st.status==='error'){
+      return `<div class="artbox art-state art-error${sm?' sm':''}" role="alert"><span>${esc(st.msg||'Could not generate image.')}</span><button type="button" class="btn ghost sm-btn" id="retryImgBtn">🔄 Retry</button></div>`;
+    }
+    const cached=window.__getCardImageSync?window.__getCardImageSync(it):(CUSTOM_SVGS[String(it.id)]||CUSTOM_SVGS[WKEY(it.w)]||null);
+    if(cached){
+      const imgHtml=renderSavedSvgImg(cached, it.w);
+      if(imgHtml) return `<div class="artbox${sm?' sm':''}">${imgHtml}</div>`;
+    }
+    if(it&&it.noImg) return '';
+    const a=(it.st==='kotler'||it.st==='kotler2'||it.st==='donut'||it.st==='retreat'||it.st==='stapler'||it.st==='cram'||it.st==='writing'||it.st==='listening'||it.st==='cam5'||it.st==='cam5t2'||it.st==='cam5t4'||it.st==='cam5t3'||it.st==='kotler3'||/q12027$/.test(it.st))?ART(it):'';
+    if(a) return `<div class="artbox${sm?' sm':''}">${a}</div>`;
+    if(it&&it.photo) return `<figure class="photo${sm?' sm':''}"><img src="${it.photo.d}" alt="Photo for ${esc(it.w)}" loading="lazy"><figcaption><a href="${esc(it.photo.page)}" target="_blank" rel="noopener">${esc(it.photo.cr)} · Wikimedia Commons</a></figcaption></figure>`;
+    return '';
+  };
+  const cpic=(it,sm)=>order==='noimg'?'':flashCardPic(it,sm);
   function snap(it,pushed){undoStack.push({i,id:it.id,t:tk(it.id),m:mastered.has(it.id),x:missed.has(it.id),pushed});if(undoStack.length>200)undoStack.shift()}
   function undo(){const u=undoStack.pop();if(!u)return false;
     if(u.t)ticks[u.id]=u.t;else delete ticks[u.id];store.set('ticks',{...ticks});
@@ -5627,7 +5720,7 @@ function Cards(p){
       <div class="bar"><i style="width:${i/deck.length*100}%"></i></div>
       <div class="flip" id="flip" tabindex="0" role="button" aria-label="Flip card">
         ${flipped?`
-          ${pic(it,true)}<div class="wordline"><span class="big" style="font-size:24px">${esc(cap(it.w))}</span>${spkWord(it)}</div>${tickProgress(it)}
+          ${flashCardPic(it,true)}<div class="wordline"><span class="big" style="font-size:24px">${esc(cap(it.w))}</span>${spkWord(it)}</div>${tickProgress(it)}
           <div class="pr">${esc([it.p,it.ipa].filter(Boolean).join(' · '))}</div>
           <div style="text-align:left">${fmtM(it.m)}</div>
           <div class="vi">${fmtM(getEffectiveMeaning(it.w,it.vi).replace(/; (?=\d\. )/g,' '))}</div>
@@ -5654,7 +5747,7 @@ function Cards(p){
         <button class="btn" id="know">✓ I know it <kbd class="kk">]</kbd> <span class="kcount">${Math.min(tk(it.id)+1,TICK_MAX)}/${TICK_MAX}</span></button>
       </div>`;
     document.querySelectorAll('[data-order]').forEach(b=>b.onclick=()=>{order=b.dataset.order;store.set('cardOrder',order);deck=order==='random'?shuffle(p):storyOrder(p);i=0;flipped=false;draw();});
-    const f=$('#flip');if(!document.querySelector('.sddpanel:not([hidden])'))f.focus({preventScroll:true});f.onclick=e=>{if(e.target.closest('a'))return;flipped=!flipped;draw();if(flipped)say(spoken(it.w));$('#flip').focus()};
+    const f=$('#flip');if(!document.querySelector('.sddpanel:not([hidden])'))f.focus({preventScroll:true});f.onclick=e=>{if(e.target.closest('a, #retryImgBtn'))return;flipped=!flipped;draw();if(flipped)say(spoken(it.w));$('#flip').focus()};
     f.onkeydown=e=>{if(isKeySpace(e)||e.key==='Enter'){e.preventDefault();f.click()}};
     const tin=$('#typeIn');
     tin.oninput=()=>{typed=tin.value;tin.dataset.ok='';if(typeRes){typeRes=null;$('#typeFb').innerHTML='';}};
@@ -5676,36 +5769,81 @@ function Cards(p){
     const pChk=$('#pronChkBtn'), pHear=$('#pronHearBtn'), pOut=$('#pronResult');
     if(pHear) pHear.onclick=()=>say(spoken(it.w));
     if(pChk) pChk.onclick=e=>{if(e){e.preventDefault();e.stopPropagation();}window.__checkFlashPron&&window.__checkFlashPron(it, pChk, pOut, {cardId:it.id, idx:i, scrollY:window.scrollY});};
-    const gOne=$('#genImgBtn'), gAll=$('#genStoryImgs'), gMsg=$('#imgGenMsg');
-    if(gOne) gOne.onclick=async()=>{
-      if(!window.__genWordSvg) return;
+    const gOne=$('#genImgBtn'), gAll=$('#genStoryImgs'), gMsg=$('#imgGenMsg'), rBtn=$('#retryImgBtn');
+    const curImgSt=imgState.get(it.id);
+    if(gOne && curImgSt && curImgSt.status==='loading'){
       gOne.disabled=true; gOne.textContent='🎨 Generating…';
-      if(gMsg) gMsg.textContent=`Generating illustration for “${it.w}”…`;
+    }
+    const runGenOne=async(ev)=>{
+      if(ev){ ev.preventDefault(); ev.stopPropagation(); }
+      if(!window.__genWordSvg) return;
+      const target=it;
+      if(order==='noimg'){ order='story'; store.set('cardOrder',order); }
+      imgState.set(target.id, { status: 'loading' });
+      draw();
+      const mStart=$('#imgGenMsg');
+      if(mStart){ mStart.className='cmsg ok'; mStart.textContent=`Generating illustration for “${target.w}”…`; }
       try{
-        const ver=await window.__genWordSvg(it, true, false, true);
-        if(order==='noimg'){ order='story'; store.set('cardOrder',order); }
+        const ver=await window.__genWordSvg(target, true, false, true);
+        imgState.delete(target.id);
         draw();
-        const m2=$('#imgGenMsg'); if(m2) m2.textContent=`Generated fresh illustration${ver>1?' (style #'+ver+')':''} for “${it.w}”!`;
-      }catch(e){ if(gMsg) gMsg.textContent='Could not generate image right now.'; gOne.disabled=false; gOne.textContent='🎨 Generate image'; }
+        const m2=$('#imgGenMsg');
+        if(m2){ m2.className='cmsg ok'; m2.textContent=`Generated illustration${ver>1?' (v'+ver+')':''} for “${target.w}”!`; }
+      }catch(e){
+        const errMsg=(e&&e.message)||'Could not generate image right now.';
+        imgState.set(target.id, { status: 'error', msg: errMsg });
+        draw();
+        const m2=$('#imgGenMsg');
+        if(m2){ m2.className='cmsg bad'; m2.textContent=errMsg; }
+      }
     };
+    if(gOne) gOne.onclick=runGenOne;
+    if(rBtn) rBtn.onclick=runGenOne;
     if(gAll) gAll.onclick=async()=>{
       if(!window.__genStorySvgs) return;
       gAll.disabled=true;
+      if(order==='noimg'){ order='story'; store.set('cardOrder',order); }
       const scopeLabel=(sel.options[sel.selectedIndex]&&sel.options[sel.selectedIndex].textContent)||'this set';
       try{
-        const res=await window.__genStorySvgs(p, (done,total,isRegen)=>{
-          gAll.textContent=`🎨 ${isRegen?'Regenerating':'Generating'} ${done}/${total}…`;
-          if(gMsg) gMsg.textContent=`${isRegen?'Regenerating':'Generating'} illustrations for ${scopeLabel} (${done}/${total})…`;
+        const res=await window.__genStorySvgs(p, (done,total,isRegen,curItem,status,errMsg)=>{
+          const btn=$('#genStoryImgs'), msg=$('#imgGenMsg');
+          if(btn) btn.textContent=`🎨 ${isRegen?'Regenerating':'Generating'} ${done}/${total}…`;
+          if(msg){ msg.className='cmsg ok'; msg.textContent=`${isRegen?'Regenerating':'Generating'} illustrations for ${scopeLabel} (${done}/${total})…`; }
+          if(curItem){
+            if(status==='loading') imgState.set(curItem.id, { status: 'loading' });
+            else if(status==='ok') imgState.delete(curItem.id);
+            else if(status==='error') imgState.set(curItem.id, { status: 'error', msg: errMsg||'Generation failed.' });
+            if(deck[i] && deck[i].id===curItem.id) draw();
+          }
         });
-        if(order==='noimg'){ order='story'; store.set('cardOrder',order); }
         draw();
         const m2=$('#imgGenMsg');
-        if(m2) m2.textContent=res&&res.count?`${res.regen?'Regenerated':'Generated'} ${res.count} hand-drawn illustration${res.count>1?'s':''} for ${scopeLabel}!`:`No words found in ${scopeLabel}.`;
+        if(m2){
+          const okN=(res&&res.count)||0, failN=(res&&res.failed)||0;
+          if(okN>0){
+            m2.className='cmsg ok';
+            m2.textContent=`${res.regen?'Regenerated':'Generated'} ${okN} illustration${okN>1?'s':''} for ${scopeLabel}${failN?` (${failN} failed — tap Retry on those cards)`:''}!`;
+          }else if(failN>0){
+            m2.className='cmsg bad';
+            m2.textContent=(res&&res.lastError)||`Could not generate illustrations for ${scopeLabel}. Tap Retry to try again.`;
+          }else{
+            m2.className='cmsg ok';
+            m2.textContent=`No words found in ${scopeLabel}.`;
+          }
+        }
       }catch(e){
-        if(gMsg) gMsg.textContent='Could not complete batch image generation.';
-        gAll.disabled=false; gAll.textContent='🎨 Generate Story Images';
+        const m2=$('#imgGenMsg');
+        if(m2){ m2.className='cmsg bad'; m2.textContent=(e&&e.message)||'Could not complete batch image generation.'; }
+        const btn=$('#genStoryImgs');
+        if(btn){ btn.disabled=false; btn.textContent='🎨 Generate Story Images'; }
       }
     };
+    if(window.__lazyLoadCardImage && order!=='noimg'){
+      const curId=it.id;
+      window.__lazyLoadCardImage(it, deck[i+1]||null, ()=>{
+        if(deck[i] && deck[i].id===curId) draw();
+      });
+    }
 
     {const mb=$('#mapw');mb.onclick=()=>{
       let box=document.getElementById('mapbox');if(box){box.remove();return}
@@ -8808,6 +8946,205 @@ window.__translateEnToVi = async function(term, defEn, pos){
     return wrapSvg(fallbacks[Math.abs(hHash + attempt) % fallbacks.length](), w);
   };
 
+  // ---------- Dedicated Per-Card Image Store (IndexedDB + Lazy Firebase users/{uid}/cardImages/{cardId}) ----------
+  const IDB_NAME='vocabstories_card_images_v1';
+  const IDB_STORE='images';
+  const CARD_IMG_MEM=new Map(); // `${uid}::${safeId}` -> visual object | '__none__'
+  const CARD_IMG_INFLIGHT=new Map(); // `${uid}::${safeId}` -> Promise
+  let idbPromise=null;
+
+  const safeCardKey=(id)=>String(id==null?'':id).replace(/[.#$\[\]\/]/g,'_');
+  const getImgUid=()=>String((typeof ACTIVE_PROFILE_ID!=='undefined' && ACTIVE_PROFILE_ID) || 'local');
+  const memKey=(uid, id)=>`${uid}::${safeCardKey(id)}`;
+
+  const openCardImgDb=()=>{
+    if(idbPromise) return idbPromise;
+    if(typeof indexedDB==='undefined') return Promise.resolve(null);
+    idbPromise=new Promise(resolve=>{
+      try{
+        const req=indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded=()=>{
+          try{
+            const db=req.result;
+            if(!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+          }catch(e){}
+        };
+        req.onsuccess=()=>resolve(req.result);
+        req.onerror=()=>resolve(null);
+      }catch(e){ resolve(null); }
+    });
+    return idbPromise;
+  };
+
+  const idbGet=async(key)=>{
+    const db=await openCardImgDb();
+    if(!db) return undefined;
+    return new Promise(resolve=>{
+      try{
+        const tx=db.transaction(IDB_STORE, 'readonly');
+        const req=tx.objectStore(IDB_STORE).get(key);
+        req.onsuccess=()=>resolve(req.result);
+        req.onerror=()=>resolve(undefined);
+      }catch(e){ resolve(undefined); }
+    });
+  };
+
+  const idbPut=async(key, val)=>{
+    const db=await openCardImgDb();
+    if(!db) return false;
+    return new Promise(resolve=>{
+      try{
+        const tx=db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).put(val, key);
+        tx.oncomplete=()=>resolve(true);
+        tx.onerror=()=>resolve(false);
+      }catch(e){ resolve(false); }
+    });
+  };
+
+  // Compress any Base64 raster image to <=256x256px WebP (fallback JPEG 0.7) (~10-25KB)
+  const compressRasterDataUrl=(dataUrl, maxDim=256, quality=0.7)=>new Promise(resolve=>{
+    try{
+      if(!dataUrl || !/^data:image\/(?!svg)/i.test(dataUrl)) return resolve(dataUrl);
+      const img=new Image();
+      img.onload=()=>{
+        try{
+          const w=img.naturalWidth||img.width||maxDim;
+          const h=img.naturalHeight||img.height||maxDim;
+          const scale=Math.min(1, maxDim/Math.max(w, h, 1));
+          const tw=Math.max(1, Math.round(w*scale));
+          const th=Math.max(1, Math.round(h*scale));
+          const cv=document.createElement('canvas');
+          cv.width=tw; cv.height=th;
+          const ctx=cv.getContext('2d');
+          ctx.drawImage(img, 0, 0, tw, th);
+          let out='';
+          try{ out=cv.toDataURL('image/webp', quality); }catch(e){}
+          if(!out || !out.startsWith('data:image/webp')) out=cv.toDataURL('image/jpeg', quality);
+          resolve(out || dataUrl);
+        }catch(e){ resolve(dataUrl); }
+      };
+      img.onerror=()=>resolve(dataUrl);
+      img.src=dataUrl;
+    }catch(e){ resolve(dataUrl); }
+  });
+  window.__compressCardImage=compressRasterDataUrl;
+
+  const isValidVisualEntry=(v)=>{
+    if(!v) return false;
+    if(typeof v==='string'){
+      const s=v.trim();
+      return /^<svg\b/i.test(s) || /^data:image\/(webp|jpeg|jpg|png);base64,/i.test(s);
+    }
+    if(typeof v==='object'){
+      if(v.type==='svg' && typeof v.code==='string' && /^<svg\b/i.test(v.code.trim())) return true;
+      if(v.type==='img' && typeof v.dataUrl==='string' && /^data:image\/(webp|jpeg|jpg|png);base64,/i.test(v.dataUrl.trim())) return true;
+    }
+    return false;
+  };
+
+  window.__getCardImageSync=(it)=>{
+    if(!it) return null;
+    const mk=memKey(getImgUid(), it.id);
+    const cached=CARD_IMG_MEM.get(mk);
+    if(cached && cached!=='__none__') return cached;
+    // Read-only fallback to any legacy CUSTOM_SVGS already present in local memory
+    const legacy=CUSTOM_SVGS[String(it.id)] || CUSTOM_SVGS[WKEY(it.w)] || null;
+    return isValidVisualEntry(legacy) ? legacy : null;
+  };
+
+  const fetchSingleCardImageFromFirebase=async(uid, cardId)=>{
+    const u=window.__CURRENT_AUTH_USER;
+    if(!u || u.isLocalPreview) return null;
+    if(typeof window.getUserDbUrl!=='function') return null;
+    const ep=window.getUserDbUrl(uid, 'cardImages/' + safeCardKey(cardId));
+    if(!ep) return null;
+    try{
+      const authEp=(typeof window.__withAuthToken==='function') ? await window.__withAuthToken(ep) : ep;
+      const res=await fetch(authEp);
+      if(!res.ok) return null;
+      const data=await res.json();
+      return isValidVisualEntry(data) ? data : null;
+    }catch(e){ return null; }
+  };
+
+  const saveCardImageIncremental=async(cardId, visual)=>{
+    const uid=getImgUid();
+    const mk=memKey(uid, cardId);
+    let payload=visual;
+    if(payload && payload.type==='img' && typeof payload.dataUrl==='string'){
+      const compressed=await compressRasterDataUrl(payload.dataUrl, 256, 0.7);
+      payload={ ...payload, dataUrl: compressed, updatedAt: Date.now() };
+    } else if(payload && typeof payload==='object'){
+      payload={ ...payload, updatedAt: Date.now() };
+    }
+    CARD_IMG_MEM.set(mk, payload);
+    await idbPut(mk, payload);
+    // Incremental write ONLY to users/{uid}/cardImages/{cardId}.json (never touches users/{uid}/data)
+    const u=window.__CURRENT_AUTH_USER;
+    if(u && !u.isLocalPreview && typeof window.getUserDbUrl==='function'){
+      const ep=window.getUserDbUrl(uid, 'cardImages/' + safeCardKey(cardId));
+      if(ep){
+        try{
+          const authEp=(typeof window.__withAuthToken==='function') ? await window.__withAuthToken(ep) : ep;
+          await fetch(authEp, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+        }catch(e){}
+      }
+    }
+    return payload;
+  };
+
+  const loadOneCardLazy=async(it)=>{
+    if(!it) return null;
+    const uid=getImgUid();
+    const mk=memKey(uid, it.id);
+    if(CARD_IMG_MEM.has(mk)){
+      const v=CARD_IMG_MEM.get(mk);
+      return v==='__none__' ? null : v;
+    }
+    if(CARD_IMG_INFLIGHT.has(mk)) return CARD_IMG_INFLIGHT.get(mk);
+    const job=(async()=>{
+      try{
+        // 1. Check IndexedDB browser cache first (0 Firebase reads)
+        const cached=await idbGet(mk);
+        if(isValidVisualEntry(cached)){
+          CARD_IMG_MEM.set(mk, cached);
+          return cached;
+        }
+        // 2. Lazy single-card read from Firebase users/{uid}/cardImages/{cardId}
+        const remote=await fetchSingleCardImageFromFirebase(uid, it.id);
+        if(isValidVisualEntry(remote)){
+          CARD_IMG_MEM.set(mk, remote);
+          await idbPut(mk, remote);
+          return remote;
+        }
+        CARD_IMG_MEM.set(mk, '__none__');
+        return null;
+      }finally{
+        CARD_IMG_INFLIGHT.delete(mk);
+      }
+    })();
+    CARD_IMG_INFLIGHT.set(mk, job);
+    return job;
+  };
+
+  window.__lazyLoadCardImage=(it, nextIt, onLoaded)=>{
+    if(it){
+      const hadSync=!!window.__getCardImageSync(it);
+      loadOneCardLazy(it).then(found=>{
+        if(found && !hadSync && typeof onLoaded==='function') onLoaded(found);
+      }).catch(()=>{});
+    }
+    // Optionally prefetch ONLY the next 1 card in the background
+    if(nextIt){
+      loadOneCardLazy(nextIt).catch(()=>{});
+    }
+  };
+
   const sanitizeSvgCode=(rawSvg, defaultViewBox='0 0 240 140')=>{
     const m=String(rawSvg||'').match(/<svg[\s\S]*?<\/svg>/i);
     if(!m) return null;
@@ -8833,9 +9170,12 @@ window.__translateEnToVi = async function(term, defEn, pos){
   const tryGeminiSvg=async(it, attempt=0, prevScene='')=>{
     let gKey='';
     try{ gKey=(localStorage.getItem('dw_gemini_key') || localStorage.getItem('vocabstories_gemini_api_key') || '').trim(); }catch(e){}
-    if(!gKey) return null;
+    if(!gKey && typeof window.__ensureSharedGeminiKey==='function'){
+      try{ gKey=(await window.__ensureSharedGeminiKey(false) || '').trim(); }catch(e){}
+    }
+    if(!gKey) throw new Error('Gemini API key is not available. Please sign in or check settings.');
     const ctrl=typeof AbortController!=='undefined'?new AbortController():null;
-    const t=ctrl?setTimeout(()=>ctrl.abort(),15000):null;
+    const t=ctrl?setTimeout(()=>ctrl.abort(),18000):null;
     try{
       const ctxSent=getContextSentence(it);
       const viMeaning=typeof getEffectiveMeaning==='function'?getEffectiveMeaning(it.w, it.vi):(it.vi||'');
@@ -8845,25 +9185,25 @@ Previous visual concept to AVOID repeating: "${prevScene}"
 CRITICAL: Create a NEW, distinctly different, clearer visual concept and scene than the previous one.`
         : (attempt>0 ? `
 CRITICAL: This is regeneration #${attempt+1}; invent a fresh, distinctly different visual concept and color palette.` : '');
-      const prompt=`You are designing a meaning-focused flashcard illustration for an English learner.
-Word: "${it.w}"
-Definition: ${it.m || ''}${viMeaning ? `
-Vietnamese meaning: ${viMeaning}` : ''}${it.syn && it.syn !== '–' ? `
+      const prompt=`You are designing a meaning-focused flashcard illustration for a Vietnamese learner studying English.
+English word: "${it.w}"
+Vietnamese meaning: ${viMeaning || '(not provided)'}
+English definition: ${it.m || '(not provided)'}${it.syn && it.syn !== '–' ? `
 Synonym: ${it.syn}` : ''}${ctxSent ? `
-Context sentence from story: "${ctxSent}"` : ''}${regenBlock}
+Example / story context: "${ctxSent}"` : ''}${regenBlock}
 
 Return ONLY valid JSON with exact keys in this order:
 {
-  "visualScene": "One short English sentence describing a concrete, immediately recognizable scene or clear visual metaphor that matches the word's exact meaning.",
+  "visualScene": "One concise English sentence describing a concrete, immediately recognizable scene or memorable visual metaphor that accurately conveys the word's meaning in this context.",
   "svgCode": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 140\">...</svg>"
 }
 
-Strict rules:
-1. Generate "visualScene" FIRST to anchor the drawing, then draw "svgCode" to closely depict that exact scene.
-2. Clean, flat minimalist vector art with viewBox="0 0 240 140", a soft pastel background <rect width="240" height="140" .../>, and at most 15 simple vector shapes (<rect>, <circle>, <ellipse>, <path>, <polygon>, <line>).
-3. ABSOLUTELY NO text, letters, numbers, or <text> tags anywhere inside the SVG.
-4. Avoid generic/abstract filler symbols (like random arrows or clocks) when a concrete scene works better (e.g. for "morning", draw a warm orange rising sun over soft green hills with gentle sunbeams and clouds).
-5. For abstract words (e.g. mitigate, expedite, contention), depict a clear, intuitive visual metaphor (e.g. shrinking storm clouds or a shield softening waves for "mitigate").
+Strict visual accuracy rules:
+1. Always ground the illustration in the COMBINED context (English word + Vietnamese meaning + story/example sentence), never just the isolated word.
+2. Concrete words (nouns, objects, physical actions): depict the exact object or action directly and unmistakably.
+3. Abstract words or time-related concepts (e.g. "Monday", "honest", "mitigate"): depict an intuitive, memorable visual metaphor (e.g. for "Monday", draw a desk calendar with the first column highlighted next to a steaming morning coffee mug and a ringing alarm clock; for "honest", draw a clear crystal or balanced scale with a warm open hand; for "mitigate", draw a curved shield softening storm waves).
+4. STRICT NO-TEXT RULE: ABSOLUTELY NO text, NO letters, NO words, NO digits, NO <text> or <tspan> tags anywhere inside the SVG so the image never gives away the answer.
+5. Clean, flat minimalist vector art with viewBox="0 0 240 140", a soft pastel background <rect width="240" height="140" .../>, and at most 18 clean vector shapes (<rect>, <circle>, <ellipse>, <path>, <polygon>, <line>).
 6. No external URLs, no <script>, no <image>, no Base64 data.`;
 
       const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key='+encodeURIComponent(gKey),{
@@ -8875,67 +9215,87 @@ Strict rules:
           generationConfig:{responseMimeType:'application/json', temperature:(prevScene || attempt>0)?0.85:0.45}
         })
       });
-      if(!r.ok) return null;
+      if(!r.ok){
+        let errTxt=`Image service error (${r.status}).`;
+        try{ const ej=await r.json(); if(ej&&ej.error&&ej.error.message) errTxt=ej.error.message.slice(0,120); }catch(e){}
+        throw new Error(errTxt);
+      }
       const d=await r.json();
       const raw=d&&d.candidates&&d.candidates[0]&&d.candidates[0].content&&d.candidates[0].content.parts&&d.candidates[0].content.parts[0]&&d.candidates[0].content.parts[0].text;
-      if(!raw) return null;
+      if(!raw) throw new Error('Empty response from image generator.');
       const parsed=JSON.parse(String(raw).replace(/^```json\s*|```$/gi,'').trim());
       const scene=String(parsed && parsed.visualScene || '').trim().slice(0, 220);
       const code=sanitizeSvgCode(parsed && parsed.svgCode, '0 0 240 140');
-      if(!code) return null;
+      if(!code) throw new Error('Generated illustration was invalid. Please retry.');
       return { type: 'svg', scene: scene || `Illustration for ${it.w}`, code };
-    }catch(e){ return null; }
+    }catch(e){
+      if(e && e.name==='AbortError') throw new Error('Image generation timed out. Please retry.');
+      throw (e instanceof Error ? e : new Error('Could not generate image right now.'));
+    }
     finally{ if(t) clearTimeout(t); }
   };
 
   const clearNoImg=(id)=>{
     const it=BYID.get(+id); if(it) it.noImg=false;
     STORIES.forEach(S=>{const si=S.items.find(x=>x.id===+id); if(si) si.noImg=false;});
-    const hl=READ_HLS.find(x=>x.id===+id);
-    if(hl){ hl.noImg=false; hl.u=Date.now(); dwWrite('dw_read_hl', READ_HLS); }
   };
 
   const genCount=new Map();
   window.__genWordSvg=async(it, allowAi=true, deferSync=false, forceNew=false)=>{
     const prev=genCount.get(it.id)||0;
-    const existing=CUSTOM_SVGS[String(it.id)] || CUSTOM_SVGS[WKEY(it.w)] || null;
+    const existing=window.__getCardImageSync ? window.__getCardImageSync(it) : null;
     const prevScene=(existing && typeof existing==='object' && typeof existing.scene==='string') ? existing.scene.trim() : '';
     const attempt=(prev===0 && !!existing && forceNew) ? 1 : prev;
     genCount.set(it.id, attempt+1);
-    let visual=null;
-    if(allowAi) visual=await tryGeminiSvg(it, attempt, forceNew ? prevScene : '');
-    if(!visual){
-      const fallbackRaw=composeHandDrawn(it, attempt);
-      const fallbackClean=sanitizeSvgCode(fallbackRaw, '0 0 160 100') || fallbackRaw;
-      visual={ type: 'svg', scene: `Minimalist illustration for ${it.w}`, code: fallbackClean };
-    }
-    CUSTOM_SVGS[String(it.id)]=visual;
-    const wk=WKEY(it.w);
-    if(wk && CUSTOM_SVGS[wk]) delete CUSTOM_SVGS[wk];
+    const visual=await tryGeminiSvg(it, attempt, forceNew ? prevScene : '');
+    await saveCardImageIncremental(it.id, visual);
     it.noImg=false;
     clearNoImg(it.id);
-    if(!deferSync) persistSvgs();
     return attempt+1;
   };
 
+  const hasFlashCardArt=async(it)=>{
+    if(!it || it.noImg) return false;
+    if(ART(it)) return true;
+    if(window.__getCardImageSync && window.__getCardImageSync(it)) return true;
+    // Check local IndexedDB cache only (zero bulk Firebase reads)
+    const mk=memKey(getImgUid(), it.id);
+    const cached=await idbGet(mk);
+    if(isValidVisualEntry(cached)){
+      CARD_IMG_MEM.set(mk, cached);
+      return true;
+    }
+    return false;
+  };
+
   window.__genStorySvgs=async(items, onProgress)=>{
-    if(!items||!items.length) return {count:0, regen:false};
-    let targets=items.filter(it=>!hasBuiltInArt(it));
+    if(!items||!items.length) return {count:0, failed:0, regen:false};
+    const missing=[];
+    for(const it of items){
+      if(!(await hasFlashCardArt(it))) missing.push(it);
+    }
+    let targets=missing;
     let isRegen=false;
     if(!targets.length){
       targets=items.slice();
       isRegen=true;
     }
-    let done=0;
-    const useAi = targets.length <= 12;
+    let done=0, okCount=0, failCount=0, lastError='';
     for(const it of targets){
       done++;
-      if(onProgress) onProgress(done, targets.length, isRegen);
-      await window.__genWordSvg(it, useAi, true, isRegen);
-      await new Promise(r=>setTimeout(r, 8));
+      if(onProgress) onProgress(done, targets.length, isRegen, it, 'loading');
+      try{
+        await window.__genWordSvg(it, true, false, isRegen);
+        okCount++;
+        if(onProgress) onProgress(done, targets.length, isRegen, it, 'ok');
+      }catch(e){
+        failCount++;
+        lastError=(e&&e.message)||'Could not generate image.';
+        if(onProgress) onProgress(done, targets.length, isRegen, it, 'error', lastError);
+      }
+      await new Promise(r=>setTimeout(r, 120));
     }
-    persistSvgs();
-    return {count:targets.length, regen:isRegen};
+    return {count:okCount, failed:failCount, regen:isRegen, lastError};
   };
 
   window.__mergeCustomSvgs=(obj)=>{
@@ -9612,6 +9972,7 @@ If pronunciation is accurate (>=90%), return [] for issues.`;
             if(migrated) hydrateUserSession(user.uid);
           }
           if(window.__syncUserProfileMeta) window.__syncUserProfileMeta(user);
+          if(window.__ensureSharedGeminiKey) window.__ensureSharedGeminiKey();
 
           // Restore pronunciation check resume state if returning from mic permission prompt
           try {
@@ -12014,7 +12375,8 @@ start(mode);
         }
       } catch (e) {}
       syncKeyBoxUI();
-      setSt(k ? 'Gemini API key saved! Now click "Fetch Transcript".' : 'Gemini API key cleared.', !!k);
+      if (typeof window.__syncSharedGeminiKey === 'function') window.__syncSharedGeminiKey(k);
+      setSt(k ? 'Gemini API key saved and shared for all accounts! Now click "Fetch Transcript".' : 'Gemini API key cleared.', !!k);
     };
   }
 
@@ -12126,7 +12488,10 @@ start(mode);
     updatePreview(ytId);
     fetchOEmbedTitle(ytId);
 
-    const apiKey = getConfiguredGeminiKey();
+    let apiKey = getConfiguredGeminiKey();
+    if (!apiKey && typeof window.__ensureSharedGeminiKey === 'function') {
+      apiKey = await window.__ensureSharedGeminiKey(true);
+    }
     if (!apiKey) {
       const canEditKey = typeof window.isAdminUser === 'function' ? window.isAdminUser() : false;
       if (canEditKey) {
@@ -12134,7 +12499,7 @@ start(mode);
         if (keyInput) keyInput.focus();
         setSt('Please paste your Gemini API key in the 🔑 Gemini API Key box above and click "Save Key" first.', false);
       } else {
-        setSt('Gemini API key is not configured on this device yet.', false);
+        setSt('Shared Gemini API key is not available yet. Please sign in once with the admin account or check Firebase rules for appConfig/geminiApiKey.', false);
       }
       return;
     }
