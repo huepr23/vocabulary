@@ -3355,6 +3355,7 @@ function Cards(p){
     if(pHear) pHear.onclick=()=>say(spoken(it.w));
     if(pChk) pChk.onclick=e=>{if(e){e.preventDefault();e.stopPropagation();}window.__checkFlashPron&&window.__checkFlashPron(it, pChk, pOut, {cardId:it.id, idx:i, scrollY:window.scrollY});};
     const gOne=$('#genImgBtn'), gAll=$('#genStoryImgs'), gMsg=$('#imgGenMsg'), rBtn=$('#retryImgBtn');
+    if(order!=='noimg' && window.__preloadCardImage) window.__preloadCardImage(it);
     const curImgSt=imgState.get(it.id);
     if(gOne && curImgSt && curImgSt.status==='loading'){
       gOne.disabled=true; gOne.textContent='🎨 Generating…';
@@ -3364,16 +3365,24 @@ function Cards(p){
       if(!window.__genWordSvg) return;
       const target=it;
       if(order==='noimg'){ order='story'; store.set('cardOrder',order); }
-      imgState.set(target.id, { status: 'loading' });
-      draw();
-      const mStart=$('#imgGenMsg');
-      if(mStart){ mStart.className='cmsg ok'; mStart.textContent=`Generating illustration for “${target.w}”…`; }
+      const needWait=window.__genNeedsWait?window.__genNeedsWait(target):true;
+      if(needWait){
+        imgState.set(target.id, { status: 'loading' });
+        draw();
+        const mStart=$('#imgGenMsg');
+        if(mStart){ mStart.className='cmsg ok'; mStart.textContent=`Generating illustration for “${target.w}”…`; }
+      }
       try{
-        const ver=await window.__genWordSvg(target, true, false, true);
+        const r=window.__genWordSvgSmart?await window.__genWordSvgSmart(target):{mode:'ai', ver:await window.__genWordSvg(target, true, false, true)};
         imgState.delete(target.id);
         draw();
         const m2=$('#imgGenMsg');
-        if(m2){ m2.className='cmsg ok'; m2.textContent=`Generated illustration${ver>1?' (v'+ver+')':''} for “${target.w}”!`; }
+        if(m2){
+          m2.className='cmsg ok';
+          m2.textContent=r.mode==='builtin'
+            ? `Showing the built-in illustration for “${target.w}”. A new AI version is loading in the background — click again to use it.`
+            : `Generated illustration${r.ver>1?' (v'+r.ver+')':''} for “${target.w}”! Preparing the next one in the background…`;
+        }
       }catch(e){
         const errMsg=(e&&e.message)||'Could not generate image right now.';
         imgState.set(target.id, { status: 'error', msg: errMsg });
@@ -6321,29 +6330,9 @@ window.__translateEnToVi = async function(term, defEn, pos){
       }
     }
 
-    // 2. If not resolved locally, try Gemini (fast 4.5s cap) when an API key is configured
-    if(!m || !vi){
-      let gKey='';
-      try{gKey=(localStorage.getItem('dw_gemini_key')||localStorage.getItem('vocabstories_gemini_api_key')||'').trim();}catch(e){}
-      if(gKey){
-        const prompt=`Return ONLY JSON for English vocabulary "${term}" in context "${storySent.replace('____',term)}":
-{"pos":"n|v|adj|adv|phr v|phr","ipa":"/ipa/","m":"short clear English definition without POS prefix","vi":"natural Vietnamese meaning","syn":"1-3 synonyms separated by commas","rs":"natural real-world example sentence using ____ in place of ${term}"}`;
-        const resp=await fetchJsonT('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key='+encodeURIComponent(gKey),{
-          method:'POST',headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json',temperature:0.2,maxOutputTokens:256}})
-        },4500);
-        const raw=resp&&resp.candidates&&resp.candidates[0]&&resp.candidates[0].content&&resp.candidates[0].content.parts&&resp.candidates[0].content.parts[0]&&resp.candidates[0].content.parts[0].text;
-        if(raw){
-          try{
-            const d=JSON.parse(raw.replace(/^```json\s*|```$/g,'').trim());
-            pos=d.pos||pos; ipa=d.ipa||ipa; m=d.m?(pos?`(${pos}) ${d.m}`:d.m):m; vi=d.vi||vi; syn=d.syn||syn;
-            if(d.rs && String(d.rs).includes('____')) rs=d.rs;
-          }catch(e){}
-        }
-      }
-    }
+    // 2. (AI removed) No Gemini/Groq: meanings come from dictionary + translation APIs below
 
-    // 3. Parallel dictionary + synonyms + Vietnamese translation (single concurrent round-trip!)
+    // 3. Parallel dictionary + synonyms + Vietnamese translation (single concurrent round-trip, no AI)
     if(!m || !vi){
       const [dictRes, synRes, viParallel]=await Promise.all([
         !m ? fetchJsonT('https://api.dictionaryapi.dev/api/v2/entries/en/'+encodeURIComponent(term), null, 3500) : Promise.resolve(null),
@@ -7059,6 +7048,70 @@ Strict visual accuracy rules:
     it.noImg=false;
     clearNoImg(it.id);
     return attempt+1;
+  };
+
+  // ---- Built-in first, then AI images pre-loaded in the background ----
+  // 1st click: show built-in art instantly (if the word has any) and start preparing the AI image.
+  // Every later click: use the already-prepared AI image instantly, then prepare the next one.
+  const PRELOAD=new Map(); // cardId -> {status:'loading'|'ready'|'error', promise, visual}
+  const hasBuiltIn=(it)=>!!(it && !it.noImg && (ART(it) || it.photo));
+  const startPreload=(it)=>{
+    const cur=PRELOAD.get(it.id);
+    if(cur && cur.status!=='error') return cur;
+    const prev=genCount.get(it.id)||0;
+    const existing=window.__getCardImageSync ? window.__getCardImageSync(it) : null;
+    const prevScene=(existing && typeof existing==='object' && typeof existing.scene==='string') ? existing.scene.trim() : '';
+    const e={status:'loading', visual:null, promise:null};
+    e.promise=tryGeminiSvg(it, prev, prevScene)
+      .then(v=>{ e.status='ready'; e.visual=v; })
+      .catch(()=>{ e.status='error'; });
+    PRELOAD.set(it.id, e);
+    return e;
+  };
+  // Called when a flashcard is shown: quietly prepare the first AI image while the built-in art is on screen
+  window.__preloadCardImage=(it)=>{
+    try{
+      if(!it || PRELOAD.has(it.id) || !hasBuiltIn(it)) return;
+      if(window.__getCardImageSync && window.__getCardImageSync(it)) return; // already has a saved AI image
+      let hasKey=false;
+      try{ hasKey=!!((localStorage.getItem('dw_groq_key')||localStorage.getItem('dw_gemini_key')||localStorage.getItem('vocabstories_gemini_api_key')||'').trim()); }catch(e){}
+      if(!hasKey) return;
+      startPreload(it);
+    }catch(e){}
+  };
+  window.__genNeedsWait=(it)=>{
+    const pre=PRELOAD.get(it.id);
+    if(pre && pre.status==='ready') return false;
+    const existing=window.__getCardImageSync ? window.__getCardImageSync(it) : null;
+    if(!existing && !pre && hasBuiltIn(it)) return false;
+    return true;
+  };
+  window.__genWordSvgSmart=async(it)=>{
+    const existing=window.__getCardImageSync ? window.__getCardImageSync(it) : null;
+    let pre=PRELOAD.get(it.id);
+    // First generation = built-in art (already what the card shows); prepare the AI one in the background
+    if(!existing && !pre && hasBuiltIn(it)){
+      startPreload(it);
+      return {mode:'builtin'};
+    }
+    let visual=null;
+    if(pre){
+      if(pre.status==='loading') await pre.promise;
+      if(pre.status==='ready') visual=pre.visual;
+      PRELOAD.delete(it.id);
+    }
+    const attempt=genCount.get(it.id)||0;
+    if(!visual){
+      // Nothing pre-loaded (no built-in art, or the background call failed): generate now
+      const prevScene=(existing && typeof existing==='object' && typeof existing.scene==='string') ? existing.scene.trim() : '';
+      visual=await tryGeminiSvg(it, attempt, prevScene);
+    }
+    genCount.set(it.id, attempt+1);
+    await saveCardImageIncremental(it.id, visual);
+    it.noImg=false;
+    clearNoImg(it.id);
+    startPreload(it); // always pre-load the next generation
+    return {mode:'ai', ver:attempt+1};
   };
 
   const hasFlashCardArt=async(it)=>{
