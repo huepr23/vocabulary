@@ -11713,5 +11713,108 @@ start(mode);
 })();
 </script>
 <!-- ================= END INTERACTIVE TOUR MODULE ================= -->
+<!-- Isolated In-App Browser (Zalo/FB) Helper — Zero Regression -->
+<script>
+(function () {
+  const ua = navigator.userAgent || '';
+  const params = new URLSearchParams(window.location.search);
+
+  // Phát hiện trình duyệt nhúng trong Zalo, Facebook, Messenger, Instagram, TikTok, Line
+  const isZalo = /Zalo/i.test(ua) || params.has('zarsrc') || params.has('utm_source') && /zalo/i.test(params.get('utm_source') || '');
+  const isOtherInApp = /FBAN|FBAV|Instagram|Line\/|MicroMessenger|BytedanceWebview|TikTok/i.test(ua);
+  if (!isZalo && !isOtherInApp) return;
+
+  const isIOS = /iPhone|iPad|iPod/i.test(ua);
+  const isAndroid = /Android/i.test(ua);
+  const cleanUrl = window.location.origin + window.location.pathname;
+  const appName = isZalo ? 'Zalo' : 'ứng dụng';
+
+  const style = document.createElement('style');
+  style.textContent = `
+    .vs-inapp-banner {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 99999;
+      background: #1e293b; color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 12px 14px; box-shadow: 0 4px 16px rgba(0,0,0,0.22);
+      display: flex; flex-direction: column; gap: 8px;
+      border-bottom: 2px solid #f59e0b;
+    }
+    .vs-inapp-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+    .vs-inapp-text { font-size: 13px; line-height: 1.45; }
+    .vs-inapp-text strong { color: #fde68a; }
+    .vs-inapp-close {
+      background: transparent; border: none; color: #94a3b8;
+      font-size: 20px; line-height: 1; padding: 0 4px; cursor: pointer;
+    }
+    .vs-inapp-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .vs-inapp-btn {
+      border: none; border-radius: 8px; padding: 7px 12px;
+      font-size: 12.5px; font-weight: 600; cursor: pointer; text-decoration: none;
+    }
+    .vs-inapp-btn-primary { background: #3b82f6; color: #fff; }
+    .vs-inapp-btn-secondary { background: #334155; color: #f1f5f9; }
+  `;
+  document.head.appendChild(style);
+
+  const guide = isIOS
+    ? `Bấm dấu <strong>⋯</strong> ở góc trên bên phải → chọn <strong>Mở bằng Safari</strong> để đăng nhập Google.`
+    : `Bấm dấu <strong>⋮ / ⋯</strong> ở góc trên bên phải → chọn <strong>Mở bằng trình duyệt (Chrome)</strong> để đăng nhập Google.`;
+
+  const banner = document.createElement('div');
+  banner.className = 'vs-inapp-banner';
+  banner.setAttribute('role', 'alert');
+
+  const androidChromeBtn = isAndroid
+    ? `<a class="vs-inapp-btn vs-inapp-btn-primary" href="intent://${cleanUrl.replace(/^https?:\/\//, '')}#Intent;scheme=https;package=com.android.chrome;end">Mở bằng Chrome</a>`
+    : '';
+
+  banner.innerHTML = `
+    <div class="vs-inapp-row">
+      <div class="vs-inapp-text">
+        Bạn đang mở từ <strong>${appName}</strong> (Google chặn đăng nhập tại đây).<br/>
+        ${guide}
+      </div>
+      <button class="vs-inapp-close" type="button" aria-label="Đóng">×</button>
+    </div>
+    <div class="vs-inapp-actions">
+      ${androidChromeBtn}
+      <button class="vs-inapp-btn ${isAndroid ? 'vs-inapp-btn-secondary' : 'vs-inapp-btn-primary'}" type="button" data-vs-copy>
+        Sao chép link để dán vào ${isIOS ? 'Safari' : 'Chrome'}
+      </button>
+    </div>
+  `;
+
+  banner.querySelector('.vs-inapp-close').addEventListener('click', () => banner.remove());
+
+  const copyBtn = banner.querySelector('[data-vs-copy]');
+  copyBtn.addEventListener('click', () => {
+    const done = () => {
+      copyBtn.textContent = 'Đã sao chép link ✓';
+      setTimeout(() => {
+        copyBtn.textContent = `Sao chép link để dán vào ${isIOS ? 'Safari' : 'Chrome'}`;
+      }, 2200);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(cleanUrl).then(done).catch(() => fallbackCopy(cleanUrl, done));
+    } else {
+      fallbackCopy(cleanUrl, done);
+    }
+  });
+
+  function fallbackCopy(text, cb) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch (e) {}
+    ta.remove();
+    cb();
+  }
+
+  document.body.appendChild(banner);
+})();
+</script>
 </body>
   </html>
