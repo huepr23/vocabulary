@@ -1,4 +1,3 @@
-
 /* Imported progress snapshot */
 // ---------- Firebase Authentication Config & Centralized User Path Abstraction ----------
 const firebaseConfig = {
@@ -53,11 +52,15 @@ window.__getAuthIdToken = async (forceRefresh) => {
   } catch (e) {}
   return null;
 };
-window.__withAuthToken = async (url) => {
+window.__withAuthToken = async (url, opts) => {
   if (!url) return null;
+  const params = [];
+  if (opts && opts.silent) params.push('print=silent');
+  if (opts && opts.shallow) params.push('shallow=true');
   const token = await window.__getAuthIdToken(false);
-  if (!token) return url;
-  return url + (url.includes('?') ? '&' : '?') + 'auth=' + encodeURIComponent(token);
+  if (token) params.push('auth=' + encodeURIComponent(token));
+  if (!params.length) return url;
+  return url + (url.includes('?') ? '&' : '?') + params.join('&');
 };
 let __sharedKeyPublished = false;
 const __sharedGeminiKeyUrl = () => {
@@ -72,13 +75,16 @@ window.__syncSharedGeminiKey = async (key) => {
     const ep = __sharedGeminiKeyUrl();
     if (!ep) return false;
     const clean = String(key || '').trim();
-    const authUrl = await window.__withAuthToken(ep);
+    const authUrl = await window.__withAuthToken(ep, { silent: true });
     const res = await fetch(authUrl, {
       method: clean ? 'PUT' : 'DELETE',
       headers: clean ? { 'Content-Type': 'application/json' } : undefined,
       body: clean ? JSON.stringify({ key: clean, updatedAt: Date.now() }) : undefined
     });
-    if (res.ok) __sharedKeyPublished = !!clean;
+    if (res.ok) {
+      __sharedKeyPublished = !!clean;
+      try { if (clean) localStorage.setItem('dw_gemini_key_pub', clean); else localStorage.removeItem('dw_gemini_key_pub'); } catch (e) {}
+    }
     return res.ok;
   } catch (e) {
     return false;
@@ -90,7 +96,9 @@ window.__ensureSharedGeminiKey = async (forceRefresh = false) => {
     localKey = (localStorage.getItem('dw_gemini_key') || localStorage.getItem('vocabstories_gemini_api_key') || '').trim();
   } catch (e) {}
   if (localKey && isAdminUser() && !__sharedKeyPublished) {
-    window.__syncSharedGeminiKey(localKey);
+    let lastPub = ''; try { lastPub = localStorage.getItem('dw_gemini_key_pub') || ''; } catch (e) {}
+    if (lastPub === localKey) __sharedKeyPublished = true;
+    else window.__syncSharedGeminiKey(localKey);
   }
   if (localKey && !forceRefresh) return localKey;
   try {
@@ -125,13 +133,16 @@ window.__syncSharedGroqKey = async (key) => {
     const ep = __sharedGroqKeyUrl();
     if (!ep) return false;
     const clean = String(key || '').trim();
-    const authUrl = await window.__withAuthToken(ep);
+    const authUrl = await window.__withAuthToken(ep, { silent: true });
     const res = await fetch(authUrl, {
       method: clean ? 'PUT' : 'DELETE',
       headers: clean ? { 'Content-Type': 'application/json' } : undefined,
       body: clean ? JSON.stringify({ key: clean, updatedAt: Date.now() }) : undefined
     });
-    if (res.ok) __sharedGroqPublished = !!clean;
+    if (res.ok) {
+      __sharedGroqPublished = !!clean;
+      try { if (clean) localStorage.setItem('dw_groq_key_pub', clean); else localStorage.removeItem('dw_groq_key_pub'); } catch (e) {}
+    }
     return res.ok;
   } catch (e) {
     return false;
@@ -141,7 +152,9 @@ window.__ensureSharedGroqKey = async (forceRefresh = false) => {
   let localKey = '';
   try { localKey = (localStorage.getItem('dw_groq_key') || '').trim(); } catch (e) {}
   if (localKey && isAdminUser() && !__sharedGroqPublished) {
-    window.__syncSharedGroqKey(localKey);
+    let lastPub = ''; try { lastPub = localStorage.getItem('dw_groq_key_pub') || ''; } catch (e) {}
+    if (lastPub === localKey) __sharedGroqPublished = true;
+    else window.__syncSharedGroqKey(localKey);
   }
   if (localKey && !forceRefresh) return localKey;
   try {
@@ -3167,17 +3180,50 @@ function Read(){
     const {term, partIdx, occIdx}=pendingSel;
     hideHl();
     try{window.getSelection&&window.getSelection().removeAllRanges();}catch(e){}
+    const skelHTML=`<div class="read-gen-skeleton"><div class="read-gen-title"><span class="auth-spinner" aria-hidden="true"></span><span>Generating meaning for <b>${esc(term)}</b>…</span></div><div class="read-gen-bar w90"></div><div class="read-gen-bar w70"></div><div class="read-gen-bar w50"></div></div>`;
     if(isDesktop()){
-      insp.innerHTML=`<div class="card inspector-card"><div class="pr">✨ Generating meaning &amp; flashcard for <b>${esc(term)}</b>…</div></div>`;
+      insp.innerHTML=`<div class="card inspector-card">${skelHTML}</div>`;
+    } else if(sheet){
+      sheet.innerHTML=`<div class="sh-in">${skelHTML}</div>`;
+      sheet.hidden=false;
     }
     if(window.__highlightReadWord){
       const newId=await window.__highlightReadWord(S, partIdx, term, occIdx);
       if(newId!=null){ activeReadWordId=newId; activeReadStoryId=S.id; }
-      Read();
-      if(newId!=null){
-        const btns=[...document.querySelectorAll(`.vw[data-id="${newId}"]`)];
-        const nb=btns[btns.length-1]||null;
-        if(nb) nb.click();
+      // Surgical in-place update of ONLY the highlighted part (preserves YouTube playback & avoids full DOM rebuild)
+      const partEl=document.querySelector(`.story-part[data-part-idx="${partIdx}"]`);
+      if(partEl && !S.list && S.text && S.text[partIdx]!=null){
+        const dNum=partIdx+1;
+        const newItem=newId!=null?BYID.get(newId):null;
+        if(newItem){
+          let pm=partLookups.get(dNum); if(!pm){pm=new Map();partLookups.set(dNum,pm);}
+          addKey(pm, newItem.ans, newItem.id); addKey(pm, newItem.w, newItem.id); addKey(pm, WKEY(newItem.w), newItem.id);
+          addKey(storyLookup, newItem.ans, newItem.id); addKey(storyLookup, newItem.w, newItem.id); addKey(storyLookup, WKEY(newItem.w), newItem.id);
+          addKey(globalLookup, newItem.ans, newItem.id); addKey(globalLookup, newItem.w, newItem.id);
+        }
+        const headEl=partEl.querySelector('.read-part-head');
+        const headClone=headEl?headEl.cloneNode(true):null;
+        partEl.innerHTML=`<p>${paraHTML(S.text[partIdx], dNum).replace(/\n\n/g,'</p><p style="margin-top:14px">')}</p>`;
+        if(headClone){
+          partEl.insertBefore(headClone, partEl.firstChild);
+          const delBtn=partEl.querySelector('[data-read-del-part]');
+          if(delBtn) delBtn.onclick=(e)=>{e.stopPropagation();window.__confirmDeletePart&&window.__confirmDeletePart(sid, +delBtn.dataset.readDelPart);};
+        }
+        partEl.querySelectorAll('.vw').forEach(b=>b.onclick=()=>openWordBtn(b, true));
+        const miniStat=document.querySelector('.story-mini-stat');
+        if(miniStat){ const ns=tickStats(S.items); miniStat.innerHTML=`<b>${ns.done}</b>/${ns.N} remembered`; }
+        if(newId!=null){
+          const btns=[...partEl.querySelectorAll(`.vw[data-id="${newId}"]`)];
+          const nb=btns[btns.length-1]||document.querySelector(`.vw[data-id="${newId}"]`);
+          if(nb) openWordBtn(nb, true);
+        }
+      } else {
+        Read();
+        if(newId!=null){
+          const btns=[...document.querySelectorAll(`.vw[data-id="${newId}"]`)];
+          const nb=btns[btns.length-1]||null;
+          if(nb) nb.click();
+        }
       }
     }
   };
@@ -4833,14 +4879,34 @@ function Library(){
     if(syncPill){ syncPill.textContent = text; syncPill.className = 'sync-pill' + (cls ? ' ' + cls : ''); }
     if(syncBtnLabel && btnText) syncBtnLabel.textContent = btnText;
   };
+  const compactTicks = (src) => {
+    const out = {};
+    for (const k in src) {
+      const v = Number(src[k]);
+      if (v > 0) out[k] = v;
+    }
+    return out;
+  };
+  const compactCustomSvgs = (src) => {
+    const out = {};
+    for (const k in src) {
+      const v = src[k];
+      if (!v) continue;
+      // Keep only lightweight inline SVGs in legacy node; bulky base64 raster images live in cardImages/{cardId}
+      if (typeof v === 'object' && v.type === 'img' && typeof v.dataUrl === 'string' && v.dataUrl.length > 4096) continue;
+      out[k] = v;
+    }
+    return out;
+  };
   const buildSnapshot = () => {
     const prof = getActiveProfile();
-    return {
+    const leanSvgs = compactCustomSvgs(CUSTOM_SVGS);
+    const snap = {
       profileId: ACTIVE_PROFILE_ID,
       profileName: prof ? prof.name : ACTIVE_PROFILE_ID,
       cards: MYCARDS, families: FAMS, mastered: [...mastered], missed: [...missed],
-      removed: [...REMOVED], syns: SYNU, synw: SYNW, ticks: {...ticks},
-      userDocs: USER_DOCS, readHls: READ_HLS, customSvgs: CUSTOM_SVGS, customMeanings: {...CUSTOM_MEANINGS}, pronBest: pronBest,
+      removed: [...REMOVED], syns: SYNU, synw: SYNW, ticks: compactTicks(ticks),
+      userDocs: USER_DOCS, readHls: READ_HLS, customMeanings: {...CUSTOM_MEANINGS}, pronBest: pronBest,
       delStories: [...DELETED_STORIES], delParts: DELETED_PARTS, storyEdits: STORY_EDITS,
       prefs: {
         theme: store.get('theme', 'light'),
@@ -4849,6 +4915,8 @@ function Library(){
       },
       updated: Date.now(), v: 2
     };
+    if (Object.keys(leanSvgs).length > 0) snap.customSvgs = leanSvgs;
+    return snap;
   };
   const mergeProgress = d => {
     if(!d || typeof d !== 'object') return;
@@ -5018,7 +5086,19 @@ function Library(){
   ]);
 
   let syncTimer = null, syncBusy = false, syncAgain = false, lastSent = '', lastSentTs = 0;
+  let lastSentPid = '', lastSentFields = null, lastSentTicks = null;
   let rtSource = null, rtProfileId = null, isApplyingRemote = false, fetchInFlight = false;
+  const DELTA_FIELDS = [
+    'profileId', 'profileName', 'cards', 'families', 'mastered', 'missed', 'removed',
+    'syns', 'synw', 'ticks', 'userDocs', 'readHls', 'customSvgs', 'customMeanings',
+    'pronBest', 'delStories', 'delParts', 'storyEdits', 'prefs', 'v'
+  ];
+  const recordSentBaseline = (pid, body) => {
+    lastSentPid = pid;
+    lastSentFields = {};
+    DELTA_FIELDS.forEach(k => { lastSentFields[k] = JSON.stringify(body[k] === undefined ? null : body[k]); });
+    lastSentTicks = { ...(body.ticks || {}) };
+  };
 
   const detachRealtime = () => {
     if(rtSource){ try{ rtSource.close(); }catch(e){} rtSource = null; }
@@ -5032,6 +5112,9 @@ function Library(){
     syncAgain = false;
     lastSent = '';
     lastSentTs = 0;
+    lastSentPid = '';
+    lastSentFields = null;
+    lastSentTicks = null;
     fetchInFlight = false;
     detachRealtime();
   };
@@ -5052,7 +5135,9 @@ function Library(){
         isApplyingRemote = true;
         try { mergeProgress(data); } finally { isApplyingRemote = false; }
         writeLocalCache(pid, data, effTs);
-        lastSent = snapshotSig(pid, buildSnapshot());
+        const snapNow = buildSnapshot();
+        lastSent = snapshotSig(pid, snapNow);
+        recordSentBaseline(pid, snapNow);
         stats();
         if(refreshAllModes || mode==='home' || mode==='dash' || mode==='read') start(mode);
         console.log(`[Sync - ${profileLabel(pid)}] Fetched fresh data from Firebase (lastUpdated=${effTs})`);
@@ -5112,7 +5197,7 @@ function Library(){
         lastActiveAt: Date.now(),
         ...(extraMeta && typeof extraMeta === 'object' ? extraMeta : {})
       };
-      const authEp = await window.__withAuthToken(ep);
+      const authEp = await window.__withAuthToken(ep, { silent: true });
       await fetch(authEp, { method: 'PATCH', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) });
     } catch(e){}
   };
@@ -5177,15 +5262,20 @@ function Library(){
     const userRootEp = userRootPatchEndpoint(cfg, uid);
     if(!userDataEp || !userRootEp) return false;
 
+    const migFlagKey = 'vocabstories_migrated_' + safeUserId(uid);
+    try { if(localStorage.getItem(migFlagKey) === '1') return false; } catch(e){}
+
     try {
-      // 1. Check if users/{uid}/data or users/{uid}/profile/migratedFrom already exists (strictly idempotent)
-      const [existingDataRes, existingProfileRes] = await Promise.all([
-        fetch(await window.__withAuthToken(userDataEp)),
-        userMetaEp ? fetch(await window.__withAuthToken(userMetaEp)) : Promise.resolve(null)
+      // 1. Lightweight check via shallow=true (~120 bytes instead of downloading full users/{uid}/data.json!)
+      const migFromEp = getUserDbUrl(uid, 'profile/migratedFrom', baseUrlOf(cfg));
+      const [existingDataRes, existingMigRes] = await Promise.all([
+        fetch(await window.__withAuthToken(userDataEp, { shallow: true })),
+        migFromEp ? fetch(await window.__withAuthToken(migFromEp)) : Promise.resolve(null)
       ]);
       const existingData = (existingDataRes && existingDataRes.ok) ? await existingDataRes.json() : null;
-      const existingProfile = (existingProfileRes && existingProfileRes.ok) ? await existingProfileRes.json() : null;
-      if((existingProfile && existingProfile.migratedFrom) || (existingData && typeof existingData === 'object' && Object.keys(existingData).length > 0)){
+      const existingMig = (existingMigRes && existingMigRes.ok) ? await existingMigRes.json() : null;
+      if(existingMig || (existingData && typeof existingData === 'object' && Object.keys(existingData).length > 0)){
+        try { localStorage.setItem(migFlagKey, '1'); } catch(e){}
         return false;
       }
 
@@ -5280,12 +5370,13 @@ function Library(){
         try { localStorage.setItem('vocabstories_streak_' + uid, JSON.stringify(legStreak)); } catch(e){}
       }
 
-      const patchRes = await fetch(await window.__withAuthToken(userRootEp), {
+      const patchRes = await fetch(await window.__withAuthToken(userRootEp, { silent: true }), {
         method: 'PATCH',
         headers: {'Content-Type':'application/json'},
         body: JSON.stringify(patchBody)
       });
       if(patchRes.ok){
+        try { localStorage.setItem(migFlagKey, '1'); } catch(e){}
         if(patchBody.data){
           isApplyingRemote = true;
           try { mergeProgress(patchBody.data); } finally { isApplyingRemote = false; }
@@ -5320,25 +5411,67 @@ function Library(){
         body.updated = ts;
         lastSentTs = ts;
         let ok = false;
+        let usedDelta = false;
         if(patchEp){
-          const atomicPatch = {
-            data: body,
-            'metadata/lastUpdated': ts
-          };
-          const res = await fetch(await window.__withAuthToken(patchEp), { method: 'PATCH', headers: {'Content-Type':'application/json'}, body: JSON.stringify(atomicPatch) });
+          let atomicPatch = null;
+          if(!manual && lastSentFields && lastSentPid === pid){
+            const delta = {};
+            let diffCount = 0;
+            DELTA_FIELDS.forEach(k => {
+              const curVal = body[k] === undefined ? null : body[k];
+              const curStr = JSON.stringify(curVal);
+              if(curStr !== lastSentFields[k]){
+                if(k === 'ticks' && lastSentTicks && curVal && typeof curVal === 'object'){
+                  const tickDiffs = {};
+                  let tDiffCount = 0;
+                  const allKeys = new Set([...Object.keys(lastSentTicks), ...Object.keys(curVal)]);
+                  allKeys.forEach(tk => {
+                    if((curVal[tk] || 0) !== (lastSentTicks[tk] || 0)){
+                      tickDiffs['data/ticks/' + tk] = curVal[tk] > 0 ? curVal[tk] : null;
+                      tDiffCount++;
+                    }
+                  });
+                  if(tDiffCount > 0 && tDiffCount <= 25){
+                    Object.assign(delta, tickDiffs);
+                    diffCount += tDiffCount;
+                  } else if(tDiffCount > 25){
+                    delta['data/ticks'] = curVal;
+                    diffCount++;
+                  }
+                } else {
+                  delta['data/' + k] = curVal;
+                  diffCount++;
+                }
+              }
+            });
+            if(diffCount > 0){
+              delta['data/updated'] = ts;
+              delta['metadata/lastUpdated'] = ts;
+              atomicPatch = delta;
+              usedDelta = true;
+            }
+          }
+          if(!atomicPatch){
+            atomicPatch = {
+              data: body,
+              'metadata/lastUpdated': ts
+            };
+          }
+          const res = await fetch(await window.__withAuthToken(patchEp, { silent: true }), { method: 'PATCH', headers: {'Content-Type':'application/json'}, body: JSON.stringify(atomicPatch) });
           ok = res.ok;
         }
         if(!ok){
-          const res = await fetch(await window.__withAuthToken(ep), { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+          const res = await fetch(await window.__withAuthToken(ep, { silent: true }), { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
           if(!res.ok) throw new Error('HTTP ' + res.status);
           if(metaEp){
-            await fetch(await window.__withAuthToken(metaEp), { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(ts) }).catch(() => {});
+            await fetch(await window.__withAuthToken(metaEp, { silent: true }), { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(ts) }).catch(() => {});
           }
         }
         lastSent = sig;
+        recordSentBaseline(pid, body);
         writeLocalCache(pid, body, ts);
         setLocalDirty(pid, false);
-        console.log(`[Sync - ${profileLabel(pid)}] Atomic update saved to Firebase (lastUpdated=${ts})`);
+        console.log(`[Sync - ${profileLabel(pid)}] ${usedDelta ? 'Delta' : 'Full'} update saved to Firebase (lastUpdated=${ts}, 0 B echo)`);
       } else {
         setLocalDirty(pid, false);
       }
@@ -5372,7 +5505,9 @@ function Library(){
       if(pid !== ACTIVE_PROFILE_ID) return;
       const localDirty = isLocalDirty(pid);
       if(!manual && !localDirty && serverTs > 0 && localCache.hasData && localCache.ts > 0 && serverTs <= localCache.ts){
-        lastSent = snapshotSig(pid, buildSnapshot());
+        const snapNow = buildSnapshot();
+        lastSent = snapshotSig(pid, snapNow);
+        recordSentBaseline(pid, snapNow);
         setSyncBadge('Synced', 'ok', 'Synced');
         console.log(`[Sync - ${label}] Cache is up to date (lastUpdated=${serverTs}, 0 KB downloaded)`);
         attachRealtime(pid);
@@ -5393,7 +5528,7 @@ function Library(){
       } else if(data && typeof data === 'object'){
         if(!serverTs && metaEp){
           const seedTs = Number(data.updated) || Date.now();
-          fetch(await window.__withAuthToken(metaEp), { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(seedTs) }).catch(() => {});
+          fetch(await window.__withAuthToken(metaEp, { silent: true }), { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(seedTs) }).catch(() => {});
           writeLocalCache(pid, data, seedTs);
         }
         setSyncBadge('Synced', 'ok', 'Synced');
@@ -5415,8 +5550,17 @@ function Library(){
     if(!ACTIVE_PROFILE_ID || isApplyingRemote || !endpointFor(loadCfg())) return;
     setLocalDirty(ACTIVE_PROFILE_ID, true);
     clearTimeout(syncTimer);
-    syncTimer = setTimeout(() => pushCloud(false), 800);
+    syncTimer = setTimeout(() => pushCloud(false), 1500);
   };
+  const flushDirtyOnHide = () => {
+    if(syncTimer && ACTIVE_PROFILE_ID && !syncBusy){
+      clearTimeout(syncTimer);
+      syncTimer = null;
+      pushCloud(false);
+    }
+  };
+  document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'hidden') flushDirtyOnHide(); });
+  window.addEventListener('pagehide', flushDirtyOnHide);
   window.__pushCloudNow = () => {
     if(!ACTIVE_PROFILE_ID || isApplyingRemote || !endpointFor(loadCfg())) return Promise.resolve();
     setLocalDirty(ACTIVE_PROFILE_ID, true);
@@ -5732,8 +5876,23 @@ if(footerBackup) footerBackup.onclick = () => { const b=$('#backupBtn'); if(b) b
     return {out: `${m[1]}**${term}**${m[3]}`, term};
   };
 
+  const __scriptLoads = {};
+  const loadScriptOnce = (src) => {
+    if(__scriptLoads[src]) return __scriptLoads[src];
+    __scriptLoads[src] = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = src; s.async = true;
+      s.onload = () => resolve(true);
+      s.onerror = () => { delete __scriptLoads[src]; reject(new Error('Failed to load ' + src)); };
+      document.head.appendChild(s);
+    });
+    return __scriptLoads[src];
+  };
   async function parseDocx(buf){
-    if(typeof JSZip==='undefined') throw new Error('Word parser library is still loading. Check your internet connection and try again.');
+    if(typeof JSZip==='undefined'){
+      try{ await loadScriptOnce('https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js'); }catch(e){}
+    }
+    if(typeof JSZip==='undefined') throw new Error('Word parser library could not load. Check your internet connection and try again.');
     const zip = await JSZip.loadAsync(buf);
     const xmlFile = zip.file('word/document.xml');
     if(!xmlFile) throw new Error('Invalid Word (.docx) file.');
@@ -5793,7 +5952,10 @@ if(footerBackup) footerBackup.onclick = () => { const b=$('#backupBtn'); if(b) b
   }
 
   async function parsePdf(buf){
-    if(typeof pdfjsLib==='undefined') throw new Error('PDF parser library is still loading. Check your internet connection and try again.');
+    if(typeof pdfjsLib==='undefined'){
+      try{ await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js'); }catch(e){}
+    }
+    if(typeof pdfjsLib==='undefined') throw new Error('PDF parser library could not load. Check your internet connection and try again.');
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
     const pdf = await pdfjsLib.getDocument({data: new Uint8Array(buf)}).promise;
     const outParas = [];
@@ -5877,12 +6039,12 @@ if(footerBackup) footerBackup.onclick = () => { const b=$('#backupBtn'); if(b) b
     if(existing){
       return {id:nextId, w:term, ans:term, p:existing.p||'', ipa:existing.ipa||'', m:existing.m, vi:existing.vi, syn:existing.syn||'–', img:existing.img||'📘', rs:existing.rs||storySent, ra:existing.ra||term, s:storySent};
     }
-    const [dictRes, viRes, synRes] = await Promise.all([
-      fetchJsonT('https://api.dictionaryapi.dev/api/v2/entries/en/'+encodeURIComponent(term)),
-      fetchJsonT('https://api.mymemory.translated.net/get?q='+encodeURIComponent(term)+'&langpair=en|vi'),
-      fetchJsonT('https://api.datamuse.com/words?ml='+encodeURIComponent(term)+'&max=4')
+    const [dictRes, viFast, synRes] = await Promise.all([
+      fetchJsonT('https://api.dictionaryapi.dev/api/v2/entries/en/'+encodeURIComponent(term), 3500),
+      window.__translateEnToVi ? window.__translateEnToVi(term, '', '') : Promise.resolve(''),
+      fetchJsonT('https://api.datamuse.com/words?ml='+encodeURIComponent(term)+'&max=4', 2500)
     ]);
-    let pos='', ipa='', m='', vi='', syn='', rs='';
+    let pos='', ipa='', m='', vi=viFast||'', syn='', rs='';
     if(Array.isArray(dictRes) && dictRes[0]){
       const e = dictRes[0];
       ipa = e.phonetic || (e.phonetics||[]).map(x=>x.text).find(Boolean) || '';
@@ -5902,11 +6064,7 @@ if(footerBackup) footerBackup.onclick = () => { const b=$('#backupBtn'); if(b) b
         if(syns.length) syn = [...new Set(syns)].slice(0,2).join(', ');
       }
     }
-    if(window.__translateEnToVi) vi = await window.__translateEnToVi(term, m, pos);
-    if(!vi && viRes && viRes.responseData && viRes.responseData.translatedText){
-      const tr = String(viRes.responseData.translatedText).trim();
-      if(tr && tr.toLowerCase()!==term.toLowerCase() && !/MYMEMORY WARNING/i.test(tr)) vi = tr.toLowerCase();
-    }
+    if(!vi && m && window.__translateEnToVi) vi = await window.__translateEnToVi(term, m, pos);
     if(!syn && Array.isArray(synRes) && synRes.length){
       syn = synRes.map(x=>x.word).filter(x=>x&&x.toLowerCase()!==term.toLowerCase()).slice(0,2).join(', ');
     }
@@ -5935,11 +6093,19 @@ if(footerBackup) footerBackup.onclick = () => { const b=$('#backupBtn'); if(b) b
       const items = [];
       if(parsed.terms.length){
         let nextId = Math.max(200000, ...ITEMS.map(x=>x.id), ...USER_DOCS.flatMap(d=>(d.items||[]).map(x=>x.id))) + 1;
-        for(let idx=0; idx<parsed.terms.length; idx++){
-          setSt(`Found ${parsed.terms.length} yellow-highlighted word${parsed.terms.length>1?'s':''} — building flashcards (${idx+1}/${parsed.terms.length})…`, true);
-          const item = await enrichTerm(parsed.terms[idx], parsed.text, nextId++);
-          items.push(item);
+        const CONC = 4;
+        let doneCnt = 0;
+        const results = new Array(parsed.terms.length);
+        for(let startIdx=0; startIdx<parsed.terms.length; startIdx+=CONC){
+          const batch = parsed.terms.slice(startIdx, startIdx + CONC);
+          await Promise.all(batch.map(async (t, bi) => {
+            const i = startIdx + bi;
+            results[i] = await enrichTerm(t, parsed.text, nextId + i);
+            doneCnt++;
+            setSt(`Found ${parsed.terms.length} yellow-highlighted word${parsed.terms.length>1?'s':''} — building flashcards (${doneCnt}/${parsed.terms.length})…`, true);
+          }));
         }
+        results.forEach(it => { if(it) items.push(it); });
       }
 
       const docId = 'udoc_' + Date.now();
@@ -6028,18 +6194,21 @@ const __lemmaCandidates = (raw) => {
   return [...new Set(out.filter(x => x.length >= 2))];
 };
 
+const __VI_TRANS_CACHE = new Map();
 window.__translateEnToVi = async function(term, defEn, pos){
   const cleanTerm = String(term||'').trim();
   if(!cleanTerm) return '';
   const cands = __lemmaCandidates(cleanTerm);
+  const cacheKey = cands[0] + '|' + (pos||'');
+  if(__VI_TRANS_CACHE.has(cacheKey)) return __VI_TRANS_CACHE.get(cacheKey);
 
-  // Tier 0: Built-in curated Vietnamese dictionary (works instantly & offline across all profiles!)
+  // Tier 0: Built-in curated Vietnamese dictionary (0ms offline)
   const dict = __getBuiltInViDict();
   for(const c of cands){
-    if(dict.has(c)) return dict.get(c);
+    if(dict.has(c)){ const hit = dict.get(c); __VI_TRANS_CACHE.set(cacheKey, hit); return hit; }
   }
 
-  const fetchJ = async (url, ms=6500) => {
+  const fetchJ = async (url, ms=3200) => {
     const ctrl = typeof AbortController!=='undefined' ? new AbortController() : null;
     const t = ctrl ? setTimeout(()=>ctrl.abort(), ms) : null;
     try{ const r = await fetch(url, {signal: ctrl?ctrl.signal:undefined}); if(!r.ok) return null; return await r.json(); }
@@ -6052,48 +6221,44 @@ window.__translateEnToVi = async function(term, defEn, pos){
     if(!v || /MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(v)) return false;
     return !cands.includes(v.toLowerCase()) && v.toLowerCase() !== cleanTerm.toLowerCase();
   };
+  const remember = (val) => { if(val) __VI_TRANS_CACHE.set(cacheKey, val); return val; };
 
-  // Tier 1: Google Translate (try base lemma & original term for rich bilingual dictionary entries)
-  const tryOrder = cands.length > 1 ? [cands[1], cleanTerm] : [cleanTerm];
-  for(const qWord of tryOrder){
-    const gUrl = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=vi&dt=t&dt=bd&q=' + encodeURIComponent(qWord);
-    const gData = await fetchJ(gUrl);
-    if(Array.isArray(gData)){
-      if(Array.isArray(gData[1]) && gData[1].length){
-        const matchGrp = (posName && gData[1].find(g=>String(g[0]||'').toLowerCase()===posName)) || gData[1][0];
-        if(matchGrp && Array.isArray(matchGrp[1]) && matchGrp[1].length){
-          const picks = matchGrp[1].filter(goodVi).slice(0, 3);
-          if(picks.length) return picks.join(', ');
-        }
+  const qPrimary = cands.length > 1 ? cands[1] : cleanTerm;
+
+  // Tier 1: Google Translate (single fast request, 3.2s timeout)
+  const gUrl = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=vi&dt=t&dt=bd&q=' + encodeURIComponent(qPrimary);
+  const gData = await fetchJ(gUrl, 3200);
+  if(Array.isArray(gData)){
+    if(Array.isArray(gData[1]) && gData[1].length){
+      const matchGrp = (posName && gData[1].find(g=>String(g[0]||'').toLowerCase()===posName)) || gData[1][0];
+      if(matchGrp && Array.isArray(matchGrp[1]) && matchGrp[1].length){
+        const picks = matchGrp[1].filter(goodVi).slice(0, 3);
+        if(picks.length) return remember(picks.join(', '));
       }
-      if(Array.isArray(gData[0])){
-        const joined = gData[0].map(seg=>seg&&seg[0]||'').join('').trim();
-        if(goodVi(joined)) return joined.toLowerCase();
-      }
+    }
+    if(Array.isArray(gData[0])){
+      const joined = gData[0].map(seg=>seg&&seg[0]||'').join('').trim();
+      if(goodVi(joined)) return remember(joined.toLowerCase());
     }
   }
 
-  // Tier 2: Lingva fallback (free open Google Translate mirror, CORS-friendly)
-  const lv = await fetchJ('https://lingva.ml/api/v1/en/vi/' + encodeURIComponent(tryOrder[0]), 5000);
-  if(lv && goodVi(lv.translation)) return String(lv.translation).trim().toLowerCase();
-
-  // Tier 3: MyMemory fallback on base lemma or original term
-  const mm = await fetchJ('https://api.mymemory.translated.net/get?q=' + encodeURIComponent(tryOrder[0]) + '&langpair=en|vi');
+  // Tier 2: Parallel fallback between MyMemory & Lingva (3s cap — dead mirror never adds extra wait)
+  const [mm, lv] = await Promise.all([
+    fetchJ('https://api.mymemory.translated.net/get?q=' + encodeURIComponent(qPrimary) + '&langpair=en|vi', 3000),
+    fetchJ('https://lingva.ml/api/v1/en/vi/' + encodeURIComponent(qPrimary), 2500)
+  ]);
+  if(lv && goodVi(lv.translation)) return remember(String(lv.translation).trim().toLowerCase());
   if(mm && mm.responseData && goodVi(mm.responseData.translatedText)){
-    return String(mm.responseData.translatedText).trim().toLowerCase();
+    return remember(String(mm.responseData.translatedText).trim().toLowerCase());
   }
 
-  // Tier 4: Translate the short English definition if bare word failed
+  // Tier 3: Translate the short English definition if bare word failed
   const cleanDef = String(defEn||'').replace(/^\([^)]*\)\s*/,'').trim();
   if(cleanDef && cleanDef.length >= 4){
-    const gDef = await fetchJ('https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=vi&dt=t&q=' + encodeURIComponent(cleanDef));
+    const gDef = await fetchJ('https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=vi&dt=t&q=' + encodeURIComponent(cleanDef), 3000);
     if(Array.isArray(gDef) && Array.isArray(gDef[0])){
       const jd = gDef[0].map(seg=>seg&&seg[0]||'').join('').trim();
-      if(jd && jd.toLowerCase() !== cleanDef.toLowerCase()) return jd;
-    }
-    const mmDef = await fetchJ('https://api.mymemory.translated.net/get?q=' + encodeURIComponent(cleanDef) + '&langpair=en|vi');
-    if(mmDef && mmDef.responseData && mmDef.responseData.translatedText && !/MYMEMORY WARNING/i.test(mmDef.responseData.translatedText)){
-      return String(mmDef.responseData.translatedText).trim();
+      if(jd && jd.toLowerCase() !== cleanDef.toLowerCase()) return remember(jd);
     }
   }
   return '';
@@ -6101,11 +6266,13 @@ window.__translateEnToVi = async function(term, defEn, pos){
 
 // ---------- Read Section Highlight -> Auto-Generate Meaning (No Image) & Add Flashcard ----------
 (function initReadHighlight(){
-  const persistHls=async()=>{
+  const __READ_VOCAB_CACHE = new Map();
+  const persistHls=()=>{
     dwWrite('dw_read_hl', READ_HLS);
-    if(window.__pushCloudNow) await window.__pushCloudNow(); else if(window.__queueSync) window.__queueSync();
+    // Non-blocking debounced cloud sync so highlighting never stalls waiting on Firebase upload
+    if(window.__queueSync) window.__queueSync();
   };
-  const fetchJsonT=async(url,opts,ms=8000)=>{
+  const fetchJsonT=async(url,opts,ms=4500)=>{
     const ctrl=typeof AbortController!=='undefined'?new AbortController():null;
     const t=ctrl?setTimeout(()=>ctrl.abort(),ms):null;
     try{const r=await fetch(url,{...(opts||{}),signal:ctrl?ctrl.signal:undefined});if(!r.ok)return null;return await r.json();}
@@ -6123,9 +6290,11 @@ window.__translateEnToVi = async function(term, defEn, pos){
     }
     return 'In this passage, the word ____ appears in context.';
   };
+  const isPlaceholderVi=v=>!v||/Từ vựng đã đánh dấu|Từ vựng nổi bật/i.test(String(v));
   window.__highlightReadWord=async(S, partIdx, term, occIdx=null)=>{
     const dayNum=partIdx+1;
-    const exist=S.items.find(x=>x.day===dayNum && (WKEY(x.w)===WKEY(term)||WKEY(x.ans)===WKEY(term)));
+    const wKey=WKEY(term);
+    const exist=S.items.find(x=>x.day===dayNum && (WKEY(x.w)===wKey||WKEY(x.ans)===wKey));
     if(exist){
       REMOVED.delete(exist.id);
       if(!boldInPart(S, partIdx, term, occIdx)) boldInPart(S, partIdx, exist.ans||term, occIdx);
@@ -6133,38 +6302,55 @@ window.__translateEnToVi = async function(term, defEn, pos){
       if(hlRec && occIdx!=null){
         const set=new Set(Array.isArray(hlRec.occs)?hlRec.occs:(hlRec.occ!=null?[hlRec.occ]:[]));
         set.add(occIdx); hlRec.occs=[...set]; hlRec.u=Date.now();
-        await persistHls();
+        persistHls();
       }
       return exist.id;
     }
     const storySent=extractSent(S.text[partIdx]||'', term);
     let pos='', ipa='', m='', vi='', syn='', rs='';
-    let gKey=''; try{gKey=localStorage.getItem('dw_gemini_key')||'';}catch(e){}
-    if(gKey){
-      const prompt=`Return ONLY JSON for English vocabulary "${term}" in context "${storySent.replace('____',term)}":
-{"pos":"n|v|adj|adv|phr v|phr","ipa":"/ipa/","m":"short clear English definition without POS prefix","vi":"natural Vietnamese meaning","syn":"1-3 synonyms separated by commas","rs":"natural real-world example sentence using ____ in place of ${term}"}`;
-      const resp=await fetchJsonT('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key='+encodeURIComponent(gKey),{
-        method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json',temperature:0.2}})
-      },10000);
-      const raw=resp&&resp.candidates&&resp.candidates[0]&&resp.candidates[0].content&&resp.candidates[0].content.parts&&resp.candidates[0].content.parts[0]&&resp.candidates[0].content.parts[0].text;
-      if(raw){
-        try{
-          const d=JSON.parse(raw.replace(/^```json\s*|```$/g,'').trim());
-          pos=d.pos||''; ipa=d.ipa||''; m=d.m?(pos?`(${pos}) ${d.m}`:d.m):''; vi=d.vi||''; syn=d.syn||'';
-          if(d.rs && String(d.rs).includes('____')) rs=d.rs;
-        }catch(e){}
+
+    // 1. Instant 0ms local lookup (session cache + existing vocabulary across all stories)
+    const cached=__READ_VOCAB_CACHE.get(wKey);
+    if(cached){
+      ({pos, ipa, m, vi, syn, rs}=cached);
+    } else {
+      const local=ITEMS.find(x=>WKEY(x.w)===wKey && x.m && !/^(\(phr\) )?Highlighted vocabulary/i.test(x.m));
+      if(local){
+        ipa=local.p||local.ipa||''; m=local.m||''; vi=isPlaceholderVi(local.vi)?'':local.vi;
+        syn=local.syn&&local.syn!=='–'?local.syn:''; rs=local.rs||'';
       }
     }
-    if(!m){
-      const local=ITEMS.find(x=>WKEY(x.w)===WKEY(term));
-      if(local){ ipa=ipa||local.p||local.ipa||''; m=local.m||''; vi=vi||local.vi||''; syn=syn||local.syn||''; rs=rs||local.rs||''; }
-    }
+
+    // 2. If not resolved locally, try Gemini (fast 4.5s cap) when an API key is configured
     if(!m || !vi){
-      const [dictRes, synRes]=await Promise.all([
-        fetchJsonT('https://api.dictionaryapi.dev/api/v2/entries/en/'+encodeURIComponent(term)),
-        fetchJsonT('https://api.datamuse.com/words?ml='+encodeURIComponent(term)+'&max=4')
+      let gKey='';
+      try{gKey=(localStorage.getItem('dw_gemini_key')||localStorage.getItem('vocabstories_gemini_api_key')||'').trim();}catch(e){}
+      if(gKey){
+        const prompt=`Return ONLY JSON for English vocabulary "${term}" in context "${storySent.replace('____',term)}":
+{"pos":"n|v|adj|adv|phr v|phr","ipa":"/ipa/","m":"short clear English definition without POS prefix","vi":"natural Vietnamese meaning","syn":"1-3 synonyms separated by commas","rs":"natural real-world example sentence using ____ in place of ${term}"}`;
+        const resp=await fetchJsonT('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key='+encodeURIComponent(gKey),{
+          method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json',temperature:0.2,maxOutputTokens:256}})
+        },4500);
+        const raw=resp&&resp.candidates&&resp.candidates[0]&&resp.candidates[0].content&&resp.candidates[0].content.parts&&resp.candidates[0].content.parts[0]&&resp.candidates[0].content.parts[0].text;
+        if(raw){
+          try{
+            const d=JSON.parse(raw.replace(/^```json\s*|```$/g,'').trim());
+            pos=d.pos||pos; ipa=d.ipa||ipa; m=d.m?(pos?`(${pos}) ${d.m}`:d.m):m; vi=d.vi||vi; syn=d.syn||syn;
+            if(d.rs && String(d.rs).includes('____')) rs=d.rs;
+          }catch(e){}
+        }
+      }
+    }
+
+    // 3. Parallel dictionary + synonyms + Vietnamese translation (single concurrent round-trip!)
+    if(!m || !vi){
+      const [dictRes, synRes, viParallel]=await Promise.all([
+        !m ? fetchJsonT('https://api.dictionaryapi.dev/api/v2/entries/en/'+encodeURIComponent(term), null, 3500) : Promise.resolve(null),
+        !syn ? fetchJsonT('https://api.datamuse.com/words?ml='+encodeURIComponent(term)+'&max=4', null, 2500) : Promise.resolve(null),
+        (!vi && window.__translateEnToVi) ? window.__translateEnToVi(term, m, pos) : Promise.resolve('')
       ]);
+      if(viParallel) vi=viParallel;
       if(Array.isArray(dictRes)&&dictRes[0]){
         const e=dictRes[0];
         if(!ipa) ipa=e.phonetic||(e.phonetics||[]).map(x=>x.text).find(Boolean)||'';
@@ -6184,19 +6370,24 @@ window.__translateEnToVi = async function(term, defEn, pos){
           if(!syn&&syns.length) syn=[...new Set(syns)].slice(0,2).join(', ');
         }
       }
-      if(!vi && window.__translateEnToVi){
+      if(!vi && m && window.__translateEnToVi){
         vi = await window.__translateEnToVi(term, m, pos);
       }
       if(!syn&&Array.isArray(synRes)&&synRes.length){
         syn=synRes.map(x=>x.word).filter(x=>x&&x.toLowerCase()!==term.toLowerCase()).slice(0,2).join(', ');
       }
     }
+
+    if(m && !isPlaceholderVi(vi)){
+      __READ_VOCAB_CACHE.set(wKey, {pos, ipa, m, vi, syn, rs});
+    }
     if(!m) m=(term.includes(' ')?'(phr) ':'')+'Highlighted vocabulary from '+S.title+'.';
     if(!vi) vi='Từ vựng đã đánh dấu trong bài đọc';
     if(!rs) rs=storySent;
     let nextId=Math.max(300000,...ITEMS.map(x=>x.id),...READ_HLS.map(x=>x.id||0),...[...REMOVED])+1;
     while(BYID.has(nextId)||REMOVED.has(nextId)) nextId++;
-    const rec={id:nextId, st:S.id, day:dayNum, w:term, ans:term, p:ipa, ipa:'', m, vi, syn:syn||'–', img:'', noImg:true, rs, ra:term, s:storySent, occ:occIdx, occs:occIdx!=null?[occIdx]:undefined, u:Date.now()};
+    const rec={id:nextId, st:S.id, day:dayNum, w:term, ans:term, p:ipa, m, vi, syn:syn||'–', noImg:true, rs, ra:term, s:storySent, u:Date.now()};
+    if(occIdx!=null) rec.occs=[occIdx];
     REMOVED.delete(rec.id);
     READ_HLS.push(rec);
     applyReadHl(rec);
@@ -6204,7 +6395,7 @@ window.__translateEnToVi = async function(term, defEn, pos){
     BYID.set(rec.id, rec);
     {const tx=(S.text&&S.text[partIdx])||'';let pos=tx.toLowerCase().indexOf('**'+term.toLowerCase()+'**');STORY_POS.set(rec.id, (STORIES.indexOf(S))*1e9 + dayNum*1e7 + (pos<0?9e6:pos));}
     rebuildCanon(); updCounts(); buildScope(); SDD.label(); save();
-    await persistHls();
+    persistHls();
     return rec.id;
   };
   window.__mergeReadHls=(list)=>{
@@ -6642,7 +6833,7 @@ window.__translateEnToVi = async function(term, defEn, pos){
       const ep=window.getUserDbUrl(uid, 'cardImages/' + safeCardKey(cardId));
       if(ep){
         try{
-          const authEp=(typeof window.__withAuthToken==='function') ? await window.__withAuthToken(ep) : ep;
+          const authEp=(typeof window.__withAuthToken==='function') ? await window.__withAuthToken(ep, { silent: true }) : ep;
           await fetch(authEp, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
@@ -6665,11 +6856,15 @@ window.__translateEnToVi = async function(term, defEn, pos){
     if(CARD_IMG_INFLIGHT.has(mk)) return CARD_IMG_INFLIGHT.get(mk);
     const job=(async()=>{
       try{
-        // 1. Check IndexedDB browser cache first (0 Firebase reads)
+        // 1. Check IndexedDB browser cache first (0 Firebase reads, including 24h negative cache)
         const cached=await idbGet(mk);
         if(isValidVisualEntry(cached)){
           CARD_IMG_MEM.set(mk, cached);
           return cached;
+        }
+        if(cached && cached.__none__ && (Date.now() - (cached.ts || 0)) < 86400000){
+          CARD_IMG_MEM.set(mk, '__none__');
+          return null;
         }
         // 2. Lazy single-card read from Firebase users/{uid}/cardImages/{cardId}
         const remote=await fetchSingleCardImageFromFirebase(uid, it.id);
@@ -6679,6 +6874,7 @@ window.__translateEnToVi = async function(term, defEn, pos){
           return remote;
         }
         CARD_IMG_MEM.set(mk, '__none__');
+        idbPut(mk, { __none__: true, ts: Date.now() }).catch(()=>{});
         return null;
       }finally{
         CARD_IMG_INFLIGHT.delete(mk);
@@ -8608,7 +8804,7 @@ start(mode);
     if (!ep) return;
     try {
       const latest = readLocal(pid);
-      const authEp = (typeof window.__withAuthToken === 'function') ? await window.__withAuthToken(ep) : ep;
+      const authEp = (typeof window.__withAuthToken === 'function') ? await window.__withAuthToken(ep, { silent: true }) : ep;
       const res = await fetch(authEp, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
