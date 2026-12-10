@@ -2481,7 +2481,8 @@ const renderSavedSvgImg=(entry, altWord)=>{
     }
   }
   if(dataUrl){
-    return `<img class="art-svg-img" src="${dataUrl}" alt="${esc(alt)}" loading="lazy">`;
+    const cr=(entry&&typeof entry==='object'&&entry.credit)?`<div class="art-credit" style="font-size:10px;opacity:.7;text-align:center;margin-top:2px">${entry.page&&/^https:\/\/commons\.wikimedia\.org\//.test(entry.page)?`<a href="${esc(entry.page)}" target="_blank" rel="noopener">${esc(entry.credit)}</a>`:esc(entry.credit)}</div>`:'';
+    return `<img class="art-svg-img" src="${dataUrl}" alt="${esc(alt)}" loading="lazy">${cr}`;
   }
   if(!code || !/^<svg\b/i.test(code) || /<script|on\w+\s*=|javascript:|<foreignObject/i.test(code)) return '';
   if(!/\bxmlns=/i.test(code)) code = code.replace(/^<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
@@ -3355,7 +3356,6 @@ function Cards(p){
     if(pHear) pHear.onclick=()=>say(spoken(it.w));
     if(pChk) pChk.onclick=e=>{if(e){e.preventDefault();e.stopPropagation();}window.__checkFlashPron&&window.__checkFlashPron(it, pChk, pOut, {cardId:it.id, idx:i, scrollY:window.scrollY});};
     const gOne=$('#genImgBtn'), gAll=$('#genStoryImgs'), gMsg=$('#imgGenMsg'), rBtn=$('#retryImgBtn');
-    if(order!=='noimg' && window.__preloadCardImage) window.__preloadCardImage(it);
     const curImgSt=imgState.get(it.id);
     if(gOne && curImgSt && curImgSt.status==='loading'){
       gOne.disabled=true; gOne.textContent='🎨 Generating…';
@@ -3365,23 +3365,18 @@ function Cards(p){
       if(!window.__genWordSvg) return;
       const target=it;
       if(order==='noimg'){ order='story'; store.set('cardOrder',order); }
-      const needWait=window.__genNeedsWait?window.__genNeedsWait(target):true;
-      if(needWait){
-        imgState.set(target.id, { status: 'loading' });
-        draw();
-        const mStart=$('#imgGenMsg');
-        if(mStart){ mStart.className='cmsg ok'; mStart.textContent=`Generating illustration for “${target.w}”…`; }
-      }
+      imgState.set(target.id, { status: 'loading' });
+      draw();
+      const mStart=$('#imgGenMsg');
+      if(mStart){ mStart.className='cmsg ok'; mStart.textContent=`Finding free pictures for “${target.w}”…`; }
       try{
-        const r=window.__genWordSvgSmart?await window.__genWordSvgSmart(target):{mode:'ai', ver:await window.__genWordSvg(target, true, false, true)};
+        const r=window.__pickFreeImage?await window.__pickFreeImage(target):{picked:true,ver:await window.__genWordSvg(target, true, false, true)};
         imgState.delete(target.id);
         draw();
         const m2=$('#imgGenMsg');
         if(m2){
           m2.className='cmsg ok';
-          m2.textContent=r.mode==='builtin'
-            ? `Showing the built-in illustration for “${target.w}”. A new AI version is loading in the background — click again to use it.`
-            : `Generated illustration${r.ver>1?' (v'+r.ver+')':''} for “${target.w}”! Preparing the next one in the background…`;
+          m2.textContent=r.cancelled?'No picture chosen.':`Picture saved for “${target.w}”.`;
         }
       }catch(e){
         const errMsg=(e&&e.message)||'Could not generate image right now.';
@@ -7036,6 +7031,45 @@ Strict visual accuracy rules:
     STORIES.forEach(S=>{const si=S.items.find(x=>x.id===+id); if(si) si.noImg=false;});
   };
 
+  // ---- No-AI picture finder: free photos from Wikimedia Commons ----
+  const fetchT=async(url, ms)=>{
+    const ctrl=typeof AbortController!=='undefined'?new AbortController():null;
+    const t=ctrl?setTimeout(()=>ctrl.abort(), ms):null;
+    try{ return await fetch(url, {signal: ctrl?ctrl.signal:undefined}); }
+    finally{ if(t) clearTimeout(t); }
+  };
+  const findFreeImage=async(it, attempt=0)=>{
+    const term=String(it.w||'').replace(/\s*\(.*?\)\s*/g,' ').replace(/^to\s+/i,'').trim();
+    if(!term) throw new Error('No word to search for.');
+    const api='https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=15'
+      +'&gsrsearch='+encodeURIComponent(term+' filetype:bitmap')+'&prop=imageinfo&iiprop=url|extmetadata|mime&iiurlwidth=480';
+    let pages=[];
+    try{
+      const r=await fetchT(api, 8000);
+      if(!r.ok) throw new Error('search failed');
+      const j=await r.json();
+      pages=Object.values((j&&j.query&&j.query.pages)||{})
+        .sort((a,b)=>(a.index||0)-(b.index||0))
+        .filter(p=>{const ii=p.imageinfo&&p.imageinfo[0];return ii&&ii.thumburl&&/^image\/(jpeg|png|webp)$/i.test(ii.mime||'');});
+    }catch(e){
+      throw new Error('Could not reach Wikimedia Commons. Please retry.');
+    }
+    if(!pages.length) throw new Error('No free picture found for “'+term+'”. You can add an emoji by editing the card.');
+    const info=pages[attempt % pages.length].imageinfo[0];
+    let dataUrl='';
+    try{
+      const ir=await fetchT(info.thumburl, 10000);
+      if(!ir.ok) throw new Error('img');
+      const blob=await ir.blob();
+      dataUrl=await new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>res(String(fr.result||''));fr.onerror=rej;fr.readAsDataURL(blob);});
+    }catch(e){ throw new Error('Could not download the picture. Please retry.'); }
+    if(!/^data:image\/(webp|jpeg|jpg|png);base64,/i.test(dataUrl)) throw new Error('Unsupported picture format. Click again for another one.');
+    const md=info.extmetadata||{};
+    const strip=h=>String(h||'').replace(/<[^>]*>/g,'').replace(/\s+/g,' ').trim();
+    const credit=[strip(md.Artist&&md.Artist.value)||'Wikimedia Commons', strip(md.LicenseShortName&&md.LicenseShortName.value)].filter(Boolean).join(' · ').slice(0,120);
+    return { type:'img', dataUrl, scene:'Photo for '+term, credit, page: info.descriptionurl||'' };
+  };
+
   const genCount=new Map();
   window.__genWordSvg=async(it, allowAi=true, deferSync=false, forceNew=false)=>{
     const prev=genCount.get(it.id)||0;
@@ -7043,75 +7077,94 @@ Strict visual accuracy rules:
     const prevScene=(existing && typeof existing==='object' && typeof existing.scene==='string') ? existing.scene.trim() : '';
     const attempt=(prev===0 && !!existing && forceNew) ? 1 : prev;
     genCount.set(it.id, attempt+1);
-    const visual=await tryGeminiSvg(it, attempt, forceNew ? prevScene : '');
+    const visual=await findFreeImage(it, attempt);
     await saveCardImageIncremental(it.id, visual);
     it.noImg=false;
     clearNoImg(it.id);
     return attempt+1;
   };
 
-  // ---- Built-in first, then AI images pre-loaded in the background ----
-  // 1st click: show built-in art instantly (if the word has any) and start preparing the AI image.
-  // Every later click: use the already-prepared AI image instantly, then prepare the next one.
-  const PRELOAD=new Map(); // cardId -> {status:'loading'|'ready'|'error', promise, visual}
-  const hasBuiltIn=(it)=>!!(it && !it.noImg && (ART(it) || it.photo));
-  const startPreload=(it)=>{
-    const cur=PRELOAD.get(it.id);
-    if(cur && cur.status!=='error') return cur;
-    const prev=genCount.get(it.id)||0;
-    const existing=window.__getCardImageSync ? window.__getCardImageSync(it) : null;
-    const prevScene=(existing && typeof existing==='object' && typeof existing.scene==='string') ? existing.scene.trim() : '';
-    const e={status:'loading', visual:null, promise:null};
-    e.promise=tryGeminiSvg(it, prev, prevScene)
-      .then(v=>{ e.status='ready'; e.visual=v; })
-      .catch(()=>{ e.status='error'; });
-    PRELOAD.set(it.id, e);
-    return e;
+  // ---- Picture picker: choose one of several free Wikimedia photos ----
+  const searchFreeImages=async(term)=>{
+    const api='https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=24'
+      +'&gsrsearch='+encodeURIComponent(term+' filetype:bitmap')+'&prop=imageinfo&iiprop=url|extmetadata|mime&iiurlwidth=480';
+    const r=await fetchT(api, 8000);
+    if(!r.ok) throw new Error('search failed');
+    const j=await r.json();
+    const strip=h=>String(h||'').replace(/<[^>]*>/g,'').replace(/\s+/g,' ').trim();
+    return Object.values((j&&j.query&&j.query.pages)||{})
+      .sort((a,b)=>(a.index||0)-(b.index||0))
+      .map(p=>p.imageinfo&&p.imageinfo[0])
+      .filter(ii=>ii&&ii.thumburl&&/^image\/(jpeg|png|webp)$/i.test(ii.mime||''))
+      .map(ii=>{const md=ii.extmetadata||{};return {
+        thumb: ii.thumburl, page: ii.descriptionurl||'',
+        credit: [strip(md.Artist&&md.Artist.value)||'Wikimedia Commons', strip(md.LicenseShortName&&md.LicenseShortName.value)].filter(Boolean).join(' · ').slice(0,120)
+      };});
   };
-  // Called when a flashcard is shown: quietly prepare the first AI image while the built-in art is on screen
-  window.__preloadCardImage=(it)=>{
-    try{
-      if(!it || PRELOAD.has(it.id) || !hasBuiltIn(it)) return;
-      if(window.__getCardImageSync && window.__getCardImageSync(it)) return; // already has a saved AI image
-      let hasKey=false;
-      try{ hasKey=!!((localStorage.getItem('dw_groq_key')||localStorage.getItem('dw_gemini_key')||localStorage.getItem('vocabstories_gemini_api_key')||'').trim()); }catch(e){}
-      if(!hasKey) return;
-      startPreload(it);
-    }catch(e){}
+  const thumbToVisual=async(c, term)=>{
+    const ir=await fetchT(c.thumb, 10000);
+    if(!ir.ok) throw new Error('Could not download the picture. Please retry.');
+    const blob=await ir.blob();
+    const dataUrl=await new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>res(String(fr.result||''));fr.onerror=rej;fr.readAsDataURL(blob);});
+    if(!/^data:image\/(webp|jpeg|jpg|png);base64,/i.test(dataUrl)) throw new Error('Unsupported picture format. Pick another one.');
+    return { type:'img', dataUrl, scene:'Photo for '+term, credit:c.credit, page:c.page };
   };
-  window.__genNeedsWait=(it)=>{
-    const pre=PRELOAD.get(it.id);
-    if(pre && pre.status==='ready') return false;
-    const existing=window.__getCardImageSync ? window.__getCardImageSync(it) : null;
-    if(!existing && !pre && hasBuiltIn(it)) return false;
-    return true;
-  };
-  window.__genWordSvgSmart=async(it)=>{
-    const existing=window.__getCardImageSync ? window.__getCardImageSync(it) : null;
-    let pre=PRELOAD.get(it.id);
-    // First generation = built-in art (already what the card shows); prepare the AI one in the background
-    if(!existing && !pre && hasBuiltIn(it)){
-      startPreload(it);
-      return {mode:'builtin'};
-    }
-    let visual=null;
-    if(pre){
-      if(pre.status==='loading') await pre.promise;
-      if(pre.status==='ready') visual=pre.visual;
-      PRELOAD.delete(it.id);
-    }
-    const attempt=genCount.get(it.id)||0;
-    if(!visual){
-      // Nothing pre-loaded (no built-in art, or the background call failed): generate now
-      const prevScene=(existing && typeof existing==='object' && typeof existing.scene==='string') ? existing.scene.trim() : '';
-      visual=await tryGeminiSvg(it, attempt, prevScene);
-    }
-    genCount.set(it.id, attempt+1);
-    await saveCardImageIncremental(it.id, visual);
-    it.noImg=false;
-    clearNoImg(it.id);
-    startPreload(it); // always pre-load the next generation
-    return {mode:'ai', ver:attempt+1};
+  // Resolves {picked:true,ver} or {cancelled:true}; throws if the search fails or finds nothing
+  window.__pickFreeImage=async(it)=>{
+    const term=String(it.w||'').replace(/\s*\(.*?\)\s*/g,' ').replace(/^to\s+/i,'').trim();
+    if(!term) throw new Error('No word to search for.');
+    let list;
+    try{ list=await searchFreeImages(term); }
+    catch(e){ throw new Error('Could not reach Wikimedia Commons. Please retry.'); }
+    if(!list.length) throw new Error('No free picture found for “'+term+'”. You can add an emoji by editing the card.');
+    const PER=6; let page=0;
+    return new Promise(resolve=>{
+      const ov=document.createElement('div');
+      ov.setAttribute('role','dialog'); ov.setAttribute('aria-modal','true'); ov.setAttribute('aria-label','Choose a picture');
+      ov.style.cssText='position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:16px';
+      const box=document.createElement('div');
+      box.style.cssText='background:var(--surface,#fff);color:var(--fg,#222);border:1px solid var(--line,#ddd);border-radius:14px;max-width:640px;width:100%;max-height:90vh;overflow:auto;padding:16px';
+      ov.appendChild(box);
+      let done=false;
+      const close=(res)=>{ if(done) return; done=true; document.removeEventListener('keydown',onKey); ov.remove(); resolve(res); };
+      const onKey=e=>{ if(e.key==='Escape'){ e.stopPropagation(); close({cancelled:true}); } };
+      document.addEventListener('keydown',onKey);
+      ov.addEventListener('mousedown',e=>{ if(e.target===ov) close({cancelled:true}); });
+      const render=()=>{
+        const start=(page*PER)%list.length;
+        const items=[]; for(let k=0;k<Math.min(PER,list.length);k++) items.push(list[(start+k)%list.length]);
+        box.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px"><b>Pick a picture for “${esc(term)}”</b><span style="font-size:12px;opacity:.7">${list.length} found</span></div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px">
+          ${items.map((c,idx)=>`<button type="button" data-pick="${idx}" style="padding:0;border:1px solid var(--line,#ddd);border-radius:10px;background:var(--bg-subtle,#f6f6f6);cursor:pointer;overflow:hidden;text-align:left">
+            <img src="${esc(c.thumb)}" alt="Option ${idx+1}" loading="lazy" referrerpolicy="no-referrer" style="display:block;width:100%;height:110px;object-fit:cover">
+            <span style="display:block;font-size:10px;padding:4px 6px;opacity:.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.credit)}</span></button>`).join('')}
+          </div>
+          <div id="pickMsg" style="font-size:12px;min-height:16px;margin-top:8px"></div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px">
+            ${list.length>PER?'<button type="button" class="btn ghost" data-more>🔄 More pictures</button>':''}
+            <button type="button" class="btn ghost" data-cancel>Cancel</button></div>`;
+        box.querySelectorAll('[data-pick]').forEach(b=>b.onclick=async()=>{
+          const c=items[+b.dataset.pick];
+          box.querySelectorAll('button').forEach(x=>x.disabled=true);
+          const pm=box.querySelector('#pickMsg'); if(pm) pm.textContent='Saving…';
+          try{
+            const visual=await thumbToVisual(c, term);
+            const attempt=genCount.get(it.id)||0;
+            genCount.set(it.id, attempt+1);
+            await saveCardImageIncremental(it.id, visual);
+            it.noImg=false; clearNoImg(it.id);
+            close({picked:true, ver:attempt+1});
+          }catch(e){
+            box.querySelectorAll('button').forEach(x=>x.disabled=false);
+            const pm2=box.querySelector('#pickMsg'); if(pm2) pm2.textContent=(e&&e.message)||'Could not save this picture.';
+          }
+        });
+        const more=box.querySelector('[data-more]'); if(more) more.onclick=()=>{ page++; render(); };
+        const cn=box.querySelector('[data-cancel]'); if(cn) cn.onclick=()=>close({cancelled:true});
+      };
+      render();
+      document.body.appendChild(ov);
+    });
   };
 
   const hasFlashCardArt=async(it)=>{
