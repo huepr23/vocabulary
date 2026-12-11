@@ -2463,6 +2463,31 @@ Object.assign(C5T4SC, {
 });
 })();
 
+// ---- SVG safety net: an <img> only renders well-formed XML. Repair what we can, reject the rest (instead of a broken image) ----
+window.__svgFix=(function(){
+  const memo=new Map();
+  const ok=(c)=>{
+    try{
+      const d=new DOMParser().parseFromString(c,'image/svg+xml');
+      return !d.getElementsByTagName('parsererror').length && d.documentElement && String(d.documentElement.nodeName).toLowerCase()==='svg';
+    }catch(e){ return false; }
+  };
+  return function(code){
+    code=String(code||'').trim();
+    if(!code) return null;
+    if(memo.has(code)) return memo.get(code);
+    let out=null;
+    if(ok(code)) out=code;
+    else{
+      const fixed=code.replace(/&nbsp;/g,'&#160;').replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);)/gi,'&amp;').replace(/<br\s*>/gi,'');
+      if(ok(fixed)) out=fixed;
+    }
+    if(memo.size>400) memo.clear();
+    memo.set(code,out);
+    return out;
+  };
+})();
+
 const renderSavedSvgImg=(entry, altWord)=>{
   if(!entry) return '';
   let code = '';
@@ -2485,6 +2510,8 @@ const renderSavedSvgImg=(entry, altWord)=>{
     return `<img class="art-svg-img" src="${dataUrl}" alt="${esc(alt)}" loading="lazy">${cr}`;
   }
   if(!code || !/^<svg\b/i.test(code) || /<script|on\w+\s*=|javascript:|<foreignObject/i.test(code)) return '';
+  code = window.__svgFix(code);
+  if(!code) return '';
   if(!/\bxmlns=/i.test(code)) code = code.replace(/^<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
   return `<img class="art-svg-img" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(code)}" alt="${esc(alt)}" loading="lazy">`;
 };
@@ -3018,8 +3045,8 @@ function Read(){
   const delStoryBtn=$('#readDelStoryBtn'); if(delStoryBtn) delStoryBtn.onclick=()=>window.__confirmDeleteStory&&window.__confirmDeleteStory(sid);
   const delPartBtn=$('#readDelPartBtn'); if(delPartBtn && dayF) delPartBtn.onclick=()=>window.__confirmDeletePart&&window.__confirmDeletePart(sid, dayF-1);
   document.querySelectorAll('[data-read-del-part]').forEach(b=>b.onclick=(e)=>{e.stopPropagation();window.__confirmDeletePart&&window.__confirmDeletePart(sid, +b.dataset.readDelPart);});
-  $('#readToCards').onclick=()=>{window.dispatchEvent(new CustomEvent('vocab:activity',{detail:{type:'story',profileId:ACTIVE_PROFILE_ID,storyId:sid}}));sel.value=sid+(dayF?':'+dayF:':all');store.set('scope',sel.value);start('cards')};
-  $('#readToEx').onclick=()=>{window.dispatchEvent(new CustomEvent('vocab:activity',{detail:{type:'story',profileId:ACTIVE_PROFILE_ID,storyId:sid}}));sel.value=sid+(dayF?':'+dayF:':all');store.set('scope',sel.value);start('fill')};
+  $('#readToCards').onclick=()=>{sel.value=sid+(dayF?':'+dayF:':all');store.set('scope',sel.value);start('cards')};
+  $('#readToEx').onclick=()=>{sel.value=sid+(dayF?':'+dayF:':all');store.set('scope',sel.value);start('fill')};
   const pSel=$('#partSel');
   if(pSel) pSel.onchange=e=>{
     sel.value=sid+':'+e.target.value; store.set('scope',sel.value); Read();
@@ -3339,8 +3366,8 @@ function Cards(p){
     tin.oninput=()=>{typed=tin.value;tin.dataset.ok='';if(typeRes){typeRes=null;$('#typeFb').innerHTML='';}};
     const check=()=>{typed=tin.value;if(!norm(typed)){tin.focus();return}typeRes=targets(it).includes(norm(typed))?'ok':'bad';tin.dataset.ok=typeRes==='ok'?'1':'';$('#typeFb').innerHTML=typeFeedback(it);if(typeRes==='ok'){say(spoken(it.w));tin.blur();$('#flip').focus({preventScroll:true});}else{tin.select();}};
     $('#typeChk').onclick=check;
-    const markKnow=()=>{snap(it,false);if(tk(it.id)<TICK_MAX)ticks[it.id]=tk(it.id)+1;store.set('ticks',{...ticks});if(tk(it.id)>=TICK_MAX)mastered.add(it.id);missed.delete(it.id);save();window.dispatchEvent(new CustomEvent('vocab:activity',{detail:{type:'flashcard',profileId:ACTIVE_PROFILE_ID}}));i++;flipped=false;draw()};
-    const markAgain=()=>{snap(it,true);missed.add(it.id);mastered.delete(it.id);save();deck.push(it);window.dispatchEvent(new CustomEvent('vocab:activity',{detail:{type:'flashcard',profileId:ACTIVE_PROFILE_ID}}));i++;flipped=false;draw()};
+    const markKnow=()=>{snap(it,false);if(tk(it.id)<TICK_MAX)ticks[it.id]=tk(it.id)+1;store.set('ticks',{...ticks});if(tk(it.id)>=TICK_MAX)mastered.add(it.id);missed.delete(it.id);save();window.dispatchEvent(new CustomEvent('vocab:activity',{detail:{type:'flashcard',profileId:ACTIVE_PROFILE_ID,cardId:it.id}}));i++;flipped=false;draw()};
+    const markAgain=()=>{snap(it,true);missed.add(it.id);mastered.delete(it.id);save();deck.push(it);window.dispatchEvent(new CustomEvent('vocab:activity',{detail:{type:'flashcard',profileId:ACTIVE_PROFILE_ID,cardId:it.id}}));i++;flipped=false;draw()};
     tin.onkeydown=e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;if(isKeyBSlash(e)){e.preventDefault();e.stopPropagation();tin.select();return}if(isKeyLBrack(e)){e.preventDefault();e.stopPropagation();if(!e.repeat)markAgain();return}if(isKeyRBrack(e)){e.preventDefault();e.stopPropagation();if(!e.repeat)markKnow();return}if(e.key==='Escape'){e.preventDefault();e.stopPropagation();tin.blur();const fl=$('#flip');if(fl)fl.focus({preventScroll:true});return}if(!((e.key==='ArrowLeft'||e.key==='ArrowRight')&&(!tin.value||typeRes==='ok')))e.stopPropagation();if(e.key==='Enter'){e.preventDefault();check();}};
     const go=d=>{i=Math.max(0,i+d);flipped=false;draw();};
     $('#prev').onclick=()=>{if(i>0)go(-1)}; $('#next').onclick=()=>go(1);
@@ -3356,7 +3383,7 @@ function Cards(p){
     if(pHear) pHear.onclick=()=>say(spoken(it.w));
     if(pChk) pChk.onclick=e=>{if(e){e.preventDefault();e.stopPropagation();}window.__checkFlashPron&&window.__checkFlashPron(it, pChk, pOut, {cardId:it.id, idx:i, scrollY:window.scrollY});};
     const gOne=$('#genImgBtn'), gAll=$('#genStoryImgs'), gMsg=$('#imgGenMsg'), rBtn=$('#retryImgBtn');
-    if(order!=='noimg' && window.__preloadArt) window.__preloadArt(it, deck[i+1]);
+    if(order!=='noimg' && window.__preloadArt) window.__preloadArt(it); // current card only
     const curImgSt=imgState.get(it.id);
     if(gOne && curImgSt && curImgSt.status==='loading'){
       gOne.disabled=true; gOne.textContent='🎨 Generating…';
@@ -6806,10 +6833,10 @@ window.__translateEnToVi = async function(term, defEn, pos){
     if(!v) return false;
     if(typeof v==='string'){
       const s=v.trim();
-      return /^<svg\b/i.test(s) || /^data:image\/(webp|jpeg|jpg|png);base64,/i.test(s);
+      return (/^<svg\b/i.test(s) && !!(window.__svgFix && window.__svgFix(s))) || /^data:image\/(webp|jpeg|jpg|png);base64,/i.test(s);
     }
     if(typeof v==='object'){
-      if(v.type==='svg' && typeof v.code==='string' && /^<svg\b/i.test(v.code.trim())) return true;
+      if(v.type==='svg' && typeof v.code==='string' && /^<svg\b/i.test(v.code.trim())) return !!(window.__svgFix && window.__svgFix(v.code));
       if(v.type==='img' && typeof v.dataUrl==='string' && /^data:image\/(webp|jpeg|jpg|png);base64,/i.test(v.dataUrl.trim())) return true;
     }
     return false;
@@ -6932,7 +6959,7 @@ window.__translateEnToVi = async function(term, defEn, pos){
     const vbMatch=code.match(/viewBox=["']([^"']+)["']/i);
     const vb=vbMatch ? vbMatch[1].trim() : defaultViewBox;
     code=code.replace(/<svg\b[^>]*>/i, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}">`);
-    return code.trim();
+    return window.__svgFix(code.trim());   // null when the drawing is not well-formed XML -> next model is tried
   };
 
   const getContextSentence=(it)=>{
@@ -7041,7 +7068,7 @@ Strict visual accuracy rules:
       let lastErr='Image service is busy. Please retry.';
       const geminiJob=async()=>{
         if(!gKey) return null;
-        const models=['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.1-flash-lite'];
+        const models=['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.1-flash-lite'];
         for(const mdl of models){
           try{
             const callG=(fast)=>fetchTO(`https://generativelanguage.googleapis.com/v1beta/models/${mdl}:generateContent?key=`+encodeURIComponent(gKey),{
@@ -7152,16 +7179,34 @@ Strict visual accuracy rules:
     return { type:'img', dataUrl, scene:'Photo for '+term, credit, page: info.descriptionurl||'' };
   };
 
-  // ---- Background pre-generation: art for the current + next card is drawn BEFORE the learner clicks ----
+  // ---- Background pre-generation: art for the CURRENT card is drawn while the learner looks at it, so the click is fast ----
   const PRELOAD=new Map(); // cardId -> {status:'loading'|'ready'|'error', promise, visual, ts}
   const PRELOAD_MAX=6, PRELOAD_RETRY_MS=60000;
   const hasAiKey=()=>{ try{ return !!((localStorage.getItem('dw_groq_key')||localStorage.getItem('dw_gemini_key')||localStorage.getItem('vocabstories_gemini_api_key')||'').trim()); }catch(e){ return false; } };
+  // Pre-drawn art is kept ONLY in this browser's IndexedDB (key 'pre:'...), never in Firebase, until the learner clicks Generate.
+  const preKey=(it)=>'pre:'+memKey(getImgUid(), it.id);
+  const PRE_TTL_MS=30*24*3600*1000;
+  const idbDelPre=async(key)=>{
+    try{
+      const db=await openCardImgDb(); if(!db) return;
+      await new Promise(res=>{ try{ const tx=db.transaction(IDB_STORE,'readwrite'); tx.objectStore(IDB_STORE).delete(key); tx.oncomplete=()=>res(); tx.onerror=()=>res(); }catch(e){ res(); } });
+    }catch(e){}
+  };
   const startPreload=(it)=>{
     const cur=PRELOAD.get(it.id);
     if(cur && (cur.status!=='error' || Date.now()-cur.ts<PRELOAD_RETRY_MS)) return;
     while(PRELOAD.size>=PRELOAD_MAX){ PRELOAD.delete(PRELOAD.keys().next().value); }
     const e={status:'loading', visual:null, promise:null, ts:Date.now()};
-    e.promise=tryGeminiSvg(it, 0, '').then(v=>{ e.status='ready'; e.visual=v; }).catch(()=>{ e.status='error'; e.ts=Date.now(); });
+    const pk=preKey(it);
+    e.promise=(async()=>{
+      // 1) Already drawn earlier (this card was opened before)? Reuse it: NO new AI call.
+      const saved=await idbGet(pk);
+      if(saved && saved.visual && saved.visual.type==='svg' && isValidVisualEntry(saved.visual) && (Date.now()-(saved.ts||0))<PRE_TTL_MS) return saved.visual;
+      // 2) Otherwise draw once and remember it
+      const v=await tryGeminiSvg(it, 0, '');
+      idbPut(pk, { visual:v, ts:Date.now() }).catch(()=>{});
+      return v;
+    })().then(v=>{ e.status='ready'; e.visual=v; }).catch(()=>{ e.status='error'; e.ts=Date.now(); });
     PRELOAD.set(it.id, e);
   };
   window.__preloadArt=async(...items)=>{
@@ -7189,8 +7234,15 @@ Strict visual accuracy rules:
       if(pre0.status==='ready') visual=pre0.visual;
       PRELOAD.delete(it.id);
     }
+    if(!forceNew && !visual){            // not in memory: maybe drawn in an earlier visit (kept in IndexedDB)
+      try{
+        const sv=await idbGet(preKey(it));
+        if(sv && sv.visual && sv.visual.type==='svg' && isValidVisualEntry(sv.visual) && (Date.now()-(sv.ts||0))<PRE_TTL_MS) visual=sv.visual;
+      }catch(e){}
+    }
     if(!visual) visual=await tryGeminiSvg(it, attempt, forceNew ? prevScene : '');
     await saveCardImageIncremental(it.id, visual);
+    idbDelPre(preKey(it));               // the drawing now lives in the real card image; drop the temporary copy
     it.noImg=false;
     clearNoImg(it.id);
     return attempt+1;
@@ -7286,9 +7338,9 @@ Strict visual accuracy rules:
     if(!it) return false;
     if(window.__getCardImageSync && window.__getCardImageSync(it)) return true;
     try{
-      const mk=memKey(getImgUid(), it.id);
-      const cached=await idbGet(mk);
-      if(isValidVisualEntry(cached)){ CARD_IMG_MEM.set(mk, cached); return true; }
+      // Same lookup the card view uses: memory -> IndexedDB -> in-flight request -> Firebase (single card, cached)
+      const found=await loadOneCardLazy(it);
+      return !!(found && isValidVisualEntry(found));
     }catch(e){}
     return false;
   };
@@ -7297,14 +7349,11 @@ Strict visual accuracy rules:
     if(!it) return false;
     if(window.__getCardImageSync && window.__getCardImageSync(it)) return true;
     if(!it.noImg && ART(it)) return true;
-    // Check local IndexedDB cache only (zero bulk Firebase reads)
-    const mk=memKey(getImgUid(), it.id);
-    const cached=await idbGet(mk);
-    if(isValidVisualEntry(cached)){
-      CARD_IMG_MEM.set(mk, cached);
-      return true;
-    }
-    return false;
+    // Same lookup as the card view: memory -> IndexedDB -> Firebase (one small read per card, then cached)
+    try{
+      const found=await loadOneCardLazy(it);
+      return !!(found && isValidVisualEntry(found));
+    }catch(e){ return false; }
   };
 
   window.__genStorySvgs=async(items, onProgress)=>{
@@ -8927,7 +8976,6 @@ start(mode);
   const ACTIVE_PROF_KEY = 'dw_active_profile';
   const MAX_FREEZES = 2;
   const CARD_GOAL = 10;
-  const STORY_GOAL = 1;
   const SYNC_DEBOUNCE_MS = 600;
 
   const syncTimers = new Map();
@@ -8993,7 +9041,8 @@ start(mode);
     return {
       currentStreak: 0, longestStreak: 0, freezes: 1,
       lastCompletedDate: null, todayDate: today,
-      cardsToday: 0, storiesToday: 0, completedToday: false, updated: 0
+      cardsToday: 0, storiesToday: 0, completedToday: false, updated: 0,
+      cardIdsToday: [], resetFor: null
     };
   }
 
@@ -9032,6 +9081,12 @@ start(mode);
     const ep = getStreakEndpoint(pid);
     if (!ep) return;
     try {
+      // Never overwrite the cloud copy before it has been downloaded and merged (new device / cleared storage)
+      const k0 = safeId(pid);
+      if (!cloudSyncedProfiles.has(k0)) {
+        await pullCloudStreak(k0);
+        if (!cloudSyncedProfiles.has(k0)) return;   // cloud unreachable: keep local, try again on the next sync
+      }
       const latest = readLocal(pid);
       const authEp = (typeof window.__withAuthToken === 'function') ? await window.__withAuthToken(ep, { silent: true }) : ep;
       const res = await fetch(authEp, {
@@ -9048,7 +9103,7 @@ start(mode);
     }
   }
 
-  function scheduleCloudSync(pid, immediate = false) {
+  function scheduleCloudSync(pid, immediate = false, delayMs = SYNC_DEBOUNCE_MS) {
     const ep = getStreakEndpoint(pid);
     if (!ep) return;
     const key = safeId(pid);
@@ -9061,7 +9116,7 @@ start(mode);
     syncTimers.set(key, setTimeout(() => {
       syncTimers.delete(key);
       pushCloudNow(key);
-    }, SYNC_DEBOUNCE_MS));
+    }, delayMs));
   }
 
   function flushPendingSyncs() {
@@ -9080,8 +9135,14 @@ start(mode);
 
     const lDate = l.lastCompletedDate || '';
     const rDate = r.lastCompletedDate || '';
+    // A reset on one device must not be undone by a stale copy of the old streak on another device
+    const supersedes = (a, b) => !!(a.resetFor && b.lastCompletedDate && b.lastCompletedDate <= a.resetFor && (b.currentStreak || 0) > 0);
     let base;
-    if (rDate > lDate) {
+    if (supersedes(r, l)) {
+      base = { ...r };
+    } else if (supersedes(l, r)) {
+      base = { ...l };
+    } else if (rDate > lDate) {
       base = { ...r };
     } else if (lDate > rDate) {
       base = { ...l };
@@ -9096,7 +9157,11 @@ start(mode);
     const lIsToday = l.todayDate === today;
     const rIsToday = r.todayDate === today;
     base.todayDate = today;
-    base.cardsToday = Math.max(lIsToday ? (l.cardsToday || 0) : 0, rIsToday ? (r.cardsToday || 0) : 0);
+    // Cards reviewed today are merged as a UNION of card ids, so 6 cards on the phone + 4 different on the laptop = 10
+    const idsOf = (x, isToday) => (isToday && Array.isArray(x.cardIdsToday)) ? x.cardIdsToday.map(String) : [];
+    const ids = Array.from(new Set([...idsOf(l, lIsToday), ...idsOf(r, rIsToday)]));
+    base.cardIdsToday = ids.slice(-500);
+    base.cardsToday = Math.max(ids.length, lIsToday ? (l.cardsToday || 0) : 0, rIsToday ? (r.cardsToday || 0) : 0);
     base.storiesToday = Math.max(lIsToday ? (l.storiesToday || 0) : 0, rIsToday ? (r.storiesToday || 0) : 0);
     base.completedToday = base.lastCompletedDate === today || (lIsToday && !!l.completedToday) || (rIsToday && !!r.completedToday);
     base.longestStreak = Math.max(l.longestStreak || 0, r.longestStreak || 0, base.currentStreak || 0);
@@ -9104,9 +9169,20 @@ start(mode);
     return base;
   }
 
-  async function pullCloudStreak(pid) {
+  const pullInflight = new Map();
+  let lastPullAt = 0;
+  function pullCloudStreak(pid) {
     const key = safeId(pid);
-    if (!key) return;
+    if (!key) return Promise.resolve();
+    if (pullInflight.has(key)) return pullInflight.get(key);
+    const p = pullCloudStreakImpl(key).finally(() => pullInflight.delete(key));
+    pullInflight.set(key, p);
+    return p;
+  }
+
+  const progressSig = (x) => JSON.stringify([x && x.currentStreak || 0, x && x.lastCompletedDate || null, x && x.freezes, x && x.cardsToday || 0, x && x.storiesToday || 0, x && x.resetFor || null]);
+
+  async function pullCloudStreakImpl(key) {
     const ep = getStreakEndpoint(key);
     if (!ep) {
       cloudSyncedProfiles.add(key);
@@ -9121,16 +9197,48 @@ start(mode);
       }
       const remote = await res.json();
       cloudSyncedProfiles.add(key);
+      lastPullAt = Date.now();
+      let needPush = false;
       if (remote && typeof remote === 'object') {
         const local = readLocal(key);
         const merged = mergeStreakStates(local, remote);
         writeLocal(key, merged);
+        needPush = progressSig(merged) !== progressSig(remote);   // this device knows something the cloud doesn't
+      } else {
+        const l0 = readLocal(key);
+        needPush = !!(l0.lastCompletedDate || l0.cardsToday || l0.storiesToday);
       }
       // Now that cloud is merged, safely evaluate freezes/resets with cloud sync allowed
-      evaluate(key, key === activeProfileId, true);
+      const s = evaluate(key, key === activeProfileId, true);
+      // Progress from several devices may together reach today's goal
+      const today = localYmd();
+      if (s.lastCompletedDate !== today && s.cardsToday >= CARD_GOAL) {
+        completeDay(s, today, shiftLocalYmd(today, -1), key === activeProfileId);
+        s.updated = Date.now();
+        writeLocal(key, s);
+        scheduleCloudSync(key, true);
+        needPush = false;
+      }
+      if (needPush) scheduleCloudSync(key, false);
       renderAll();
     } catch (e) {
       console.warn(`[StreakManager] Cloud pull error for ${key}:`, e);
+    }
+  }
+
+  // Marks today's goal as done and advances the streak (+ bonus freeze every 7 days)
+  function completeDay(s, today, yesterday, announce) {
+    s.completedToday = true;
+    if (s.lastCompletedDate !== today) {
+      s.currentStreak = (s.lastCompletedDate === yesterday) ? (s.currentStreak || 0) + 1 : 1;
+      s.lastCompletedDate = today;
+    }
+    s.longestStreak = Math.max(s.longestStreak || 0, s.currentStreak);
+    if (s.currentStreak % 7 === 0 && (s.freezes || 0) < MAX_FREEZES) {
+      s.freezes = Math.min(MAX_FREEZES, (s.freezes || 0) + 1);
+      if (announce) notify(`🔥 ${s.currentStreak}-day streak! 7-day milestone: +1 Streak Freeze (${s.freezes}/${MAX_FREEZES}).`);
+    } else if (announce) {
+      notify(`🔥 ${s.currentStreak}-day streak! Daily goal completed.`);
     }
   }
 
@@ -9145,6 +9253,7 @@ start(mode);
     if (s.todayDate !== today) {
       s.todayDate = today;
       s.cardsToday = 0;
+      s.cardIdsToday = [];
       s.storiesToday = 0;
       s.completedToday = s.lastCompletedDate === today;
       dirtyLocal = true;
@@ -9171,6 +9280,7 @@ start(mode);
             notify(`❄️ Streak Freeze used! Protected your ${s.currentStreak}-day streak (${s.freezes}/${MAX_FREEZES} left).`);
           }
         } else {
+          s.resetFor = s.lastCompletedDate;   // tombstone: lets other devices know this old streak was already reset
           s.currentStreak = 0;
           s.lastCompletedDate = null;
           s.completedToday = false;
@@ -9198,47 +9308,46 @@ start(mode);
   function recordActivity(detail = {}) {
     const pid = safeId(detail.profileId || activeProfileId);
     const type = detail.type;
-    if (type !== 'flashcard' && type !== 'story') return;
+    if (type !== 'flashcard') return;   // streak = learning CARD_GOAL different flashcards per day
 
     const s = evaluate(pid, true, true);
     const today = localYmd();
     const yesterday = shiftLocalYmd(today, -1);
     const wasCompleted = s.lastCompletedDate === today || !!s.completedToday;
 
-    if (type === 'flashcard') s.cardsToday = (s.cardsToday || 0) + 1;
-    if (type === 'story') s.storiesToday = (s.storiesToday || 0) + 1;
+    if (type === 'flashcard') {
+      // Each card counts ONCE per day (repeating "Still learning" on the same card no longer adds up)
+      const cid = (detail.cardId !== undefined && detail.cardId !== null) ? String(detail.cardId) : null;
+      if (cid !== null) {
+        if (!Array.isArray(s.cardIdsToday)) s.cardIdsToday = [];
+        if (s.cardIdsToday.includes(cid)) return;
+        s.cardIdsToday.push(cid);
+        if (s.cardIdsToday.length > 500) s.cardIdsToday = s.cardIdsToday.slice(-500);
+      }
+      s.cardsToday = (s.cardsToday || 0) + 1;
+    }
 
-    let shouldSync = type === 'story';
+    let shouldSync = false;
     let syncImmediate = false;
     let eventType = 'progress';
 
-    const goalMet = s.storiesToday >= STORY_GOAL || s.cardsToday >= CARD_GOAL;
-    if (!wasCompleted && goalMet) {
-      s.completedToday = true;
-      if (s.lastCompletedDate !== today) {
-        if (s.lastCompletedDate === yesterday) {
-          s.currentStreak = (s.currentStreak || 0) + 1;
-        } else {
-          s.currentStreak = 1;
-        }
-        s.lastCompletedDate = today;
-      }
-      s.longestStreak = Math.max(s.longestStreak || 0, s.currentStreak);
+    const goalMet = s.cardsToday >= CARD_GOAL;
+    // Brand-new device / cleared storage: this device has no streak history yet, so counting from 1 now would
+    // beat the real cloud streak. Keep today's progress, download the cloud streak first, then complete the day.
+    const needCloudFirst = !cloudSyncedProfiles.has(pid) && !!getStreakEndpoint(pid) && !s.lastCompletedDate && !(s.currentStreak > 0);
+    if (!wasCompleted && goalMet && needCloudFirst) {
+      pullCloudStreak(pid);
+    } else if (!wasCompleted && goalMet) {
+      completeDay(s, today, yesterday, true);
       shouldSync = true;
       syncImmediate = true;
       eventType = 'incremented';
-
-      if (s.currentStreak % 7 === 0 && (s.freezes || 0) < MAX_FREEZES) {
-        s.freezes = Math.min(MAX_FREEZES, (s.freezes || 0) + 1);
-        notify(`🔥 ${s.currentStreak}-day streak! 7-day milestone: +1 Streak Freeze (${s.freezes}/${MAX_FREEZES}).`);
-      } else {
-        notify(`🔥 ${s.currentStreak}-day streak! Daily goal completed.`);
-      }
     }
 
     s.updated = Date.now();
     writeLocal(pid, s);
     if (shouldSync) scheduleCloudSync(pid, syncImmediate);
+    else if (type === 'flashcard') scheduleCloudSync(pid, false, 15000);   // share card progress with other devices (batched)
 
     renderAll();
     window.dispatchEvent(new CustomEvent('streak:updated', {
@@ -9315,6 +9424,7 @@ start(mode);
   window.addEventListener('pagehide', flushPendingSyncs);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') flushPendingSyncs();
+    else if (activeProfileId && Date.now() - lastPullAt > 300000) pullCloudStreak(activeProfileId);
   });
 
   function boot() {
